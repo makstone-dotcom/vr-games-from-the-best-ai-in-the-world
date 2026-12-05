@@ -3,29 +3,28 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width,initial-scale=1" />
-<title>MONKE TAG — WebXR</title>
+<title>MONKE TAG — VR</title>
 <style>
   body { margin:0; overflow:hidden; background:#0b0e1a; font-family:system-ui,sans-serif; }
-  #overlay { position:fixed; inset:0; z-index:10; display:flex; flex-direction:column; align-items:center;
-             justify-content:center; gap:10px; text-align:center; color:#fff;
-             background:radial-gradient(1200px 600px at 50% 30%, #1b2450, #0b0e1a); }
-  #overlay h1 { font-size:34px; margin:0; letter-spacing:1px; }
-  #overlay p { margin:2px 0; max-width:600px; line-height:1.45; color:#c7d0f5; }
-  #overlay .keys { color:#8fe3ff; }
-  #xrmsg { font-weight:700; color:#ffd23f; min-height:22px; }
-  #deskbtn { background:#2f7bff; border:0; color:#fff; padding:10px 18px; border-radius:10px;
-             font-size:15px; cursor:pointer; }
+  #splash { position:fixed; inset:0; z-index:10; display:flex; flex-direction:column; align-items:center;
+            justify-content:center; gap:14px; text-align:center; cursor:pointer; color:#fff; user-select:none;
+            background:radial-gradient(1200px 700px at 50% 35%, #22307a, #0b0e1a); }
+  #splash h1 { font-size:min(13vw,72px); margin:0; letter-spacing:2px; text-shadow:0 4px 30px rgba(0,0,0,.6); }
+  #tapbtn { font-size:min(6vw,30px); font-weight:800; padding:18px 46px; border-radius:60px; border:0;
+            background:linear-gradient(180deg,#ffd23f,#ff9d2f); color:#3a2500; box-shadow:0 8px 40px rgba(255,180,40,.45);
+            animation:pulse 1.4s ease-in-out infinite; }
+  @keyframes pulse { 0%,100%{transform:scale(1)} 50%{transform:scale(1.06)} }
+  #xrstatus { font-size:14px; color:#8fe3ff; max-width:600px; padding:0 16px; }
+  #splash p.sub { margin:0; font-size:13px; opacity:.55; max-width:600px; }
   .hidden { display:none !important; }
 </style>
 </head>
 <body>
-<div id="overlay">
+<div id="splash">
   <h1>🐵 MONKE TAG</h1>
-  <p>Dodge <b>Rusty</b> the robot gorilla when he's <b style="color:#ff5252">IT</b> — then chase him down and <b style="color:#51ff8a">tag him back</b>.</p>
-  <p class="keys">Left stick: move &nbsp;·&nbsp; Right stick: snap turn &nbsp;·&nbsp; Hold right trigger: sprint</p>
-  <p id="xrmsg">Checking VR support…</p>
-  <button id="deskbtn">🖥️ Desktop preview (WASD + mouse, E to start)</button>
-  <p style="font-size:12px;opacity:.6">Press H to show/hide this card · WebXR requires an HTTPS link</p>
+  <button id="tapbtn">▶ TAP TO PLAY</button>
+  <div id="xrstatus">Checking for headset…</div>
+  <p class="sub">Runs entirely inside your VR headset — no PC needed. Tap once and the game launches in VR.</p>
 </div>
 
 <script type="importmap">
@@ -37,18 +36,17 @@
 
 <script type="module">
 import * as THREE from 'three';
-import { VRButton } from 'three/addons/webxr/VRButton.js';
 
 /* ============================== TWEAKABLE SETTINGS ============================== */
 const WALK_SPEED = 3.0, SPRINT_SPEED = 4.6;      // player m/s
 const BOT_CHASE_SPEED = 3.6, BOT_FLEE_SPEED = 3.9; // bot m/s
 const HALF = 12;                                  // arena half-size (m)
 const BODY_TAG_DIST = 1.15, HAND_TAG_DIST = 1.0;  // tag ranges (m)
+const SMOOTH_TURN_SPEED = 2.4;                    // rad/s when smooth turn is on
 /* ================================================================================ */
 
-const app = document.getElementById('overlay');
-const xrmsg = document.getElementById('xrmsg');
-const deskbtn = document.getElementById('deskbtn');
+const splash = document.getElementById('splash');
+const xrstatus = document.getElementById('xrstatus');
 
 const scene = new THREE.Scene();
 scene.background = new THREE.Color(0x87c9f0);
@@ -57,7 +55,7 @@ scene.fog = new THREE.Fog(0x87c9f0, 40, 90);
 const camera = new THREE.PerspectiveCamera(72, innerWidth / innerHeight, 0.05, 200);
 camera.position.set(0, 1.6, 0);
 
-const player = new THREE.Group();          // the rig that moves & snap-turns
+const player = new THREE.Group();          // the rig that moves & turns
 player.position.set(0, 0, 8);
 player.add(camera);
 scene.add(player);
@@ -66,8 +64,8 @@ const renderer = new THREE.WebGLRenderer({ antialias: true });
 renderer.setPixelRatio(devicePixelRatio);
 renderer.setSize(innerWidth, innerHeight);
 renderer.xr.enabled = true;
+renderer.xr.setReferenceSpaceType('local-floor');
 document.body.appendChild(renderer.domElement);
-document.body.appendChild(VRButton.createButton(renderer));
 
 addEventListener('resize', () => {
   camera.aspect = innerWidth / innerHeight;
@@ -192,13 +190,42 @@ const hud = new THREE.Mesh(new THREE.PlaneGeometry(3.2, 1.2),
   new THREE.MeshBasicMaterial({ map: hudTex, transparent: true }));
 hud.position.set(0, 3.0, 0); scene.add(hud);
 
+/* ---------------- in-arena controls board (visible in VR) ---------------- */
+const boardCanvas = document.createElement('canvas'); boardCanvas.width = 1024; boardCanvas.height = 512;
+const bctx = boardCanvas.getContext('2d');
+const boardTex = new THREE.CanvasTexture(boardCanvas);
+boardTex.colorSpace = THREE.SRGBColorSpace;
+const board = new THREE.Mesh(new THREE.PlaneGeometry(2.6, 1.3),
+  new THREE.MeshBasicMaterial({ map: boardTex, transparent: true }));
+board.position.set(0, 1.5, 4.6); scene.add(board);
+
+function drawBoard() {
+  const w = boardCanvas.width, h = boardCanvas.height;
+  bctx.clearRect(0, 0, w, h);
+  bctx.fillStyle = 'rgba(6,10,26,0.82)'; rr(bctx, 10, 10, w - 20, h - 20, 34); bctx.fill();
+  bctx.strokeStyle = 'rgba(143,227,255,0.7)'; bctx.lineWidth = 6;
+  rr(bctx, 10, 10, w - 20, h - 20, 34); bctx.stroke();
+  bctx.textAlign = 'center';
+  bctx.fillStyle = '#ffd23f'; bctx.font = 'bold 74px system-ui,sans-serif';
+  bctx.fillText('HOW TO PLAY', w / 2, 110);
+  bctx.fillStyle = '#eef2ff'; bctx.font = '600 44px system-ui,sans-serif';
+  bctx.fillText('LEFT STICK move · RIGHT STICK turn', w / 2, 205);
+  bctx.fillText('HOLD RIGHT TRIGGER sprint', w / 2, 265);
+  bctx.fillText('CLICK LEFT STICK = smooth/snap turn', w / 2, 325);
+  bctx.fillStyle = '#ff5252';
+  bctx.fillText('RED Rusty = he is IT — RUN!', w / 2, 395);
+  bctx.fillStyle = '#51ff8a';
+  bctx.fillText('GREEN Rusty = YOU are IT — TAG HIM!', w / 2, 452);
+  boardTex.needsUpdate = true;
+}
+
 function drawHUD() {
   const w = hudCanvas.width, h = hudCanvas.height;
   hctx.clearRect(0, 0, w, h);
   hctx.fillStyle = 'rgba(6,10,26,0.78)'; rr(hctx, 8, 8, w - 16, h - 16, 30); hctx.fill();
   hctx.textAlign = 'center';
   let l1, l2, c1;
-  if (G.state === 'lobby') { l1 = 'MONKE TAG'; c1 = '#ffd23f'; l2 = 'Pull TRIGGER (desktop: press E) to start'; }
+  if (G.state === 'lobby') { l1 = 'MONKE TAG'; c1 = '#ffd23f'; l2 = 'Pull TRIGGER to start'; }
   else if (G.state === 'countdown') {
     l1 = 'GET READY… ' + Math.max(1, Math.ceil(G.freeze)); c1 = '#7fd0ff';
     l2 = G.role === 'aiIt' ? 'Rusty wants YOU — run!' : 'You are IT — catch Rusty!';
@@ -209,6 +236,7 @@ function drawHUD() {
     l1 = "YOU'RE IT — TAG RUSTY!"; c1 = '#51ff8a';
     l2 = `Tags ${G.tags} · Best run ${G.best.toFixed(1)}s`;
   }
+  if (G.toast) l2 = G.toast;
   hctx.fillStyle = c1; hctx.font = 'bold 82px system-ui,sans-serif';
   hctx.fillText(l1, w / 2, h / 2 - 14);
   hctx.fillStyle = '#eef2ff'; hctx.font = '600 46px system-ui,sans-serif';
@@ -231,7 +259,9 @@ for (let i = 0; i < 2; i++) {
 }
 
 /* ---------------- game state ---------------- */
-const G = { state: 'lobby', role: 'aiIt', freeze: 0, timer: 0, best: 0, tags: 0, flash: 0, snapCd: 0, hudCd: 0 };
+const G = { state: 'lobby', role: 'aiIt', freeze: 0, timer: 0, best: 0, tags: 0, flash: 0, snapCd: 0,
+            hudCd: 0, toast: null, toastT: 0, lsPrev: false };
+let smoothTurn = false;
 const KEYS = {}; let yaw = 0, pitch = 0;
 const UP = new THREE.Vector3(0, 1, 0);
 const _v1 = new THREE.Vector3(), _v2 = new THREE.Vector3();
@@ -291,9 +321,20 @@ function readXRInput(dt) {
     let sy = a.length > 3 ? a[3] : (a[1] || 0);
     if (Math.abs(sx) < 0.08) sx = 0;
     if (Math.abs(sy) < 0.08) sy = 0;
-    if (src.handedness === 'left') { out.move.x = sx; out.move.y = sy; }
-    else if (src.handedness === 'right') {
-      if (G.snapCd <= 0 && Math.abs(sx) > 0.7) {
+    if (src.handedness === 'left') {
+      out.move.x = sx; out.move.y = sy;
+      const lsClick = !!(src.gamepad.buttons[3] && src.gamepad.buttons[3].pressed);
+      if (lsClick && !G.lsPrev) {
+        smoothTurn = !smoothTurn;
+        G.toast = 'TURN MODE: ' + (smoothTurn ? 'SMOOTH' : 'SNAP 45°'); G.toastT = 2.5;
+        beep(smoothTurn ? 520 : 380, 0.09, 'sine', 0.15);
+        drawHUD();
+      }
+      G.lsPrev = lsClick;
+    } else if (src.handedness === 'right') {
+      if (smoothTurn) {
+        if (Math.abs(sx) > 0.15) player.rotateY(-sx * SMOOTH_TURN_SPEED * dt);
+      } else if (G.snapCd <= 0 && Math.abs(sx) > 0.7) {
         player.rotateY(sx > 0 ? -Math.PI / 4 : Math.PI / 4);
         G.snapCd = 0.4; beep(300, 0.05, 'sine', 0.05);
       }
@@ -411,24 +452,42 @@ for (let i = 0; i < 2; i++) {
   player.add(c);
 }
 renderer.xr.addEventListener('sessionstart', () => {
-  app.classList.add('hidden');
+  splash.classList.add('hidden');
   player.position.set(0, 0, 8); player.rotation.set(0, 0, 0);
   hands.forEach(h => h.visible = true);
-  G.state = 'lobby'; G.tags = 0; G.best = 0; drawHUD();
+  G.state = 'lobby'; G.tags = 0; G.best = 0;
+  G.toast = 'PULL TRIGGER TO START'; G.toastT = 5;
+  drawHUD();
 });
 renderer.xr.addEventListener('sessionend', () => {
-  app.classList.remove('hidden');
+  splash.classList.remove('hidden');
+  xrstatus.textContent = '✅ Game closed — tap to play again';
   hands.forEach(h => h.visible = false);
   G.state = 'lobby'; drawHUD();
 });
 
-/* ---------------- desktop preview ---------------- */
-deskbtn.addEventListener('click', () => {
-  app.classList.add('hidden');
-  try { renderer.domElement.requestPointerLock(); } catch (e) {}
+/* ---------------- ONE-TAP LAUNCHER ---------------- */
+// Tap = enter VR directly. If no headset, falls back to desktop preview.
+splash.addEventListener('click', () => {
+  ensureAudio();
+  if (navigator.xr) {
+    navigator.xr.requestSession('immersive-vr', {
+      optionalFeatures: ['local-floor', 'bounded-floor']
+    }).then(s => renderer.xr.setSession(s))
+      .catch(() => enterDesktop());
+  } else {
+    enterDesktop();
+  }
 });
+function enterDesktop() {
+  splash.classList.add('hidden');
+  G.toast = 'DESKTOP: WASD + mouse · E to start'; G.toastT = 5;
+  try { renderer.domElement.requestPointerLock(); } catch (e) {}
+}
+
+/* ---------------- desktop preview input ---------------- */
 renderer.domElement.addEventListener('click', () => {
-  if (app.classList.contains('hidden') && !renderer.xr.isPresenting) {
+  if (splash.classList.contains('hidden') && !renderer.xr.isPresenting) {
     try { renderer.domElement.requestPointerLock(); } catch (e) {}
   }
 });
@@ -441,27 +500,33 @@ addEventListener('mousemove', e => {
 addEventListener('keydown', e => {
   KEYS[e.code] = true; ensureAudio();
   if (e.code === 'KeyE' || e.code === 'Enter') tryStart();
-  if (e.code === 'KeyH') app.classList.toggle('hidden');
+  if (e.code === 'KeyH') splash.classList.toggle('hidden');
 });
 addEventListener('keyup', e => KEYS[e.code] = false);
 
-/* ---------------- VR support message ---------------- */
-if (navigator.xr) {
-  navigator.xr.isSessionSupported('immersive-vr').then(ok => {
-    xrmsg.textContent = ok
-      ? '✅ WebXR ready — for VR, open this same link in your headset\'s browser and click ENTER VR'
-      : '⚠️ No VR on this device — open this page in your headset\'s browser to play in VR. Desktop preview still works.';
-  }).catch(() => { xrmsg.textContent = 'WebXR check failed — open this in your headset browser to play.'; });
-} else {
-  xrmsg.textContent = 'This browser has no WebXR — open this page in your headset\'s browser to play in VR.';
+/* ---------------- status line ---------------- */
+async function checkXR() {
+  if (!('xr' in navigator) || !navigator.xr) {
+    xrstatus.textContent = '⚠️ No VR in this browser — tapping opens desktop preview instead';
+    return;
+  }
+  let ok = false;
+  try { ok = await navigator.xr.isSessionSupported('immersive-vr'); } catch (e) {}
+  xrstatus.textContent = ok
+    ? '✅ VR headset detected — tap above to jump straight in'
+    : '⚠️ No headset seen yet — open this link in your headset\'s browser, then tap';
 }
+if (navigator.xr && navigator.xr.addEventListener) {
+  navigator.xr.addEventListener('devicechange', checkXR);
+}
+checkXR();
 
 /* ---------------- main loop ---------------- */
 const clock = new THREE.Clock();
 renderer.setAnimationLoop(() => {
   const dt = Math.min(clock.getDelta(), 0.05);
   const t = clock.elapsedTime;
-  const desk = !renderer.xr.isPresenting && app.classList.contains('hidden');
+  const desk = !renderer.xr.isPresenting && splash.classList.contains('hidden');
 
   if (desk) { player.rotation.y = yaw; camera.rotation.x = pitch; }
 
@@ -487,11 +552,14 @@ renderer.setAnimationLoop(() => {
   G.flash = Math.max(0, G.flash - dt * 1.2);
   flashMat.opacity = G.flash * 0.55;
 
+  if (G.toastT > 0) { G.toastT -= dt; if (G.toastT <= 0) { G.toast = null; drawHUD(); } }
+
   G.hudCd -= dt;
   if (G.hudCd <= 0) { G.hudCd = 0.12; drawHUD(); }
 
   renderer.render(scene, camera);
 });
+drawBoard();
 drawHUD();
 </script>
 </body>
