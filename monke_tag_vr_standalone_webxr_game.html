@@ -1,0 +1,1388 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no" />
+  <title>MONKE TAG VR — Standalone WebXR Locomotion Game</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@500;600;700&family=Inter:wght@400;600;700&display=swap" rel="stylesheet" />
+  <style>
+    * { box-sizing: border-box; user-select: none; -webkit-user-select: none; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #0c141d;
+      font-family: 'Inter', sans-serif;
+    }
+    .font-display { font-family: 'Fredoka', cursive, sans-serif; }
+    #game-canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+      touch-action: none;
+    }
+    @keyframes pulseGlow {
+      0%, 100% { box-shadow: 0 0 24px rgba(34, 197, 94, 0.55), 0 8px 20px rgba(0,0,0,0.45); transform: scale(1); }
+      50% { box-shadow: 0 0 40px rgba(74, 222, 128, 0.85), 0 12px 28px rgba(0,0,0,0.55); transform: scale(1.03); }
+    }
+    .vr-cta-btn {
+      animation: pulseGlow 2.2s infinite ease-in-out;
+    }
+  </style>
+  <!-- Import Map for Three.js ES Modules -->
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://cdn.jsdelivr.net/npm/three@0.164.1/build/three.module.js"
+      }
+    }
+  </script>
+</head>
+<body class="relative text-white">
+
+  <!-- WebGL / WebXR Viewport -->
+  <canvas id="game-canvas"></canvas>
+
+  <!-- 2D Launch Overlay (Visible on Headset Browser 2D Screen & Desktop) -->
+  <div id="launch-overlay" class="fixed inset-0 z-30 flex flex-col items-center justify-between p-4 sm:p-8 bg-gradient-to-b from-slate-950/80 via-slate-900/65 to-emerald-950/85 backdrop-blur-md transition-opacity duration-300">
+    
+    <!-- Top Header -->
+    <div class="w-full max-w-4xl flex flex-wrap items-center justify-between gap-3">
+      <div class="flex items-center gap-3">
+        <div class="w-11 h-11 rounded-2xl bg-gradient-to-br from-emerald-400 to-green-600 flex items-center justify-center shadow-lg text-2xl">
+          🦍
+        </div>
+        <div>
+          <h1 class="font-display text-2xl sm:text-3xl font-bold tracking-wide text-white drop-shadow">
+            MONKE TAG <span class="text-emerald-400">VR</span>
+          </h1>
+          <p class="text-xs sm:text-sm text-emerald-200/80">Standalone WebXR Hand-Physics Locomotion</p>
+        </div>
+      </div>
+
+      <div id="xr-status-pill" class="px-3.5 py-1.5 rounded-full text-xs font-semibold bg-slate-800/90 border border-slate-700 text-amber-300 flex items-center gap-2">
+        <span class="w-2.5 h-2.5 rounded-full bg-amber-400 animate-ping"></span>
+        <span>Checking WebXR Headset...</span>
+      </div>
+    </div>
+
+    <!-- Center Hero Card -->
+    <div class="w-full max-w-2xl bg-slate-900/85 border border-white/15 rounded-3xl p-6 sm:p-8 shadow-2xl text-center space-y-5 my-auto">
+      <div class="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-emerald-500/15 border border-emerald-400/30 text-emerald-300 text-xs font-semibold uppercase tracking-wider">
+        No PC Required • Meta Quest / Pico / WebXR
+      </div>
+
+      <h2 class="font-display text-3xl sm:text-5xl font-bold text-white leading-tight">
+        Push, Climb &amp; Swing With Your Hands!
+      </h2>
+
+      <p class="text-slate-300 text-sm sm:text-base max-w-xl mx-auto leading-relaxed">
+        Authentic Gorilla Tag locomotion in your standalone VR browser. Slap the grass, vault up wooden ramps, and wall-climb giant redwoods to escape the <span class="text-orange-400 font-semibold">Lava Monkes</span>!
+      </p>
+
+      <!-- Primary ENTER VR Button -->
+      <div class="pt-2 flex flex-col sm:flex-row items-center justify-center gap-4">
+        <button id="enter-vr-btn" class="vr-cta-btn w-full sm:w-auto px-8 py-4 rounded-2xl bg-gradient-to-r from-emerald-500 to-green-600 hover:from-emerald-400 hover:to-green-500 text-slate-950 font-display font-bold text-xl tracking-wide transition cursor-pointer flex items-center justify-center gap-3">
+          <svg class="w-7 h-7" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M2 8a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-4.5l-2.2-2.8a1.6 1.6 0 0 0-2.6 0L8.5 18H4a2 2 0 0 1-2-2V8z"/>
+            <circle cx="8" cy="12" r="2"/>
+            <circle cx="16" cy="12" r="2"/>
+          </svg>
+          <span id="enter-vr-label">ENTER VR</span>
+        </button>
+
+        <button id="desktop-play-btn" class="w-full sm:w-auto px-6 py-4 rounded-2xl bg-slate-800 hover:bg-slate-700 border border-slate-600/80 text-white font-semibold text-base transition cursor-pointer">
+          Play 2D / Desktop Test
+        </button>
+      </div>
+
+      <!-- How to Launch on Meta Quest -->
+      <div class="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-3 text-left text-xs">
+        <div class="bg-slate-950/60 border border-white/10 rounded-2xl p-3.5">
+          <div class="text-emerald-400 font-bold mb-1">1. Open in Headset</div>
+          <p class="text-slate-400">Open this page directly inside the <strong class="text-slate-200">Meta Quest Browser</strong> (HTTPS required for WebXR).</p>
+        </div>
+        <div class="bg-slate-950/60 border border-white/10 rounded-2xl p-3.5">
+          <div class="text-emerald-400 font-bold mb-1">2. Hand Locomotion</div>
+          <p class="text-slate-400">No thumbstick walking! Push off the ground &amp; walls with your Touch controllers to run and jump.</p>
+        </div>
+        <div class="bg-slate-950/60 border border-white/10 rounded-2xl p-3.5">
+          <div class="text-orange-400 font-bold mb-1">3. Outrun Lava Monkes</div>
+          <p class="text-slate-400">Climb trees &amp; platforms! If tagged, your hands turn to lava—tag green monkes to reset.</p>
+        </div>
+      </div>
+    </div>
+
+    <!-- Footer -->
+    <div class="text-xs text-slate-400 text-center">
+      Tip: Clear a safe guardian playspace around your arms before swinging fast!
+    </div>
+  </div>
+
+  <!-- Minimal Non-VR / Desktop Preview HUD -->
+  <div id="desktop-hud" class="hidden fixed inset-x-0 top-0 z-20 p-4 pointer-events-none flex flex-wrap items-start justify-between gap-3">
+    <div class="bg-slate-950/80 backdrop-blur-md border border-white/15 rounded-2xl px-4 py-3 pointer-events-auto shadow-xl">
+      <div class="flex items-center gap-3">
+        <span id="hud-role-badge" class="px-2.5 py-1 rounded-lg text-xs font-bold bg-emerald-500/20 text-emerald-300 border border-emerald-400/30">
+          RUNNER MONKE
+        </span>
+        <span class="text-sm font-semibold text-white">Time: <span id="hud-timer" class="text-emerald-400 font-mono">0.0s</span></span>
+        <span class="text-sm font-semibold text-white">Lava: <span id="hud-lava-count" class="text-orange-400 font-mono">3</span></span>
+      </div>
+      <p class="text-xs text-slate-400 mt-1.5">
+        <strong class="text-slate-200">Desktop Test:</strong> Drag mouse to look • <kbd class="px-1.5 py-0.5 bg-slate-800 rounded">WASD</kbd> move • <kbd class="px-1.5 py-0.5 bg-slate-800 rounded">Space</kbd> or <kbd class="px-1.5 py-0.5 bg-slate-800 rounded">Click</kbd> Hand-Slap Jump • <kbd class="px-1.5 py-0.5 bg-slate-800 rounded">R</kbd> Reset
+      </p>
+    </div>
+
+    <div class="flex items-center gap-2 pointer-events-auto">
+      <button id="hud-reset-btn" class="px-4 py-2.5 rounded-xl bg-slate-900/90 hover:bg-slate-800 border border-white/15 text-xs font-bold text-white shadow-lg cursor-pointer">
+        Reset Round
+      </button>
+      <button id="hud-vr-btn" class="px-4 py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-xs font-bold text-slate-950 shadow-lg cursor-pointer">
+        Enter VR
+      </button>
+    </div>
+  </div>
+
+  <!-- Toast Banner for Status Messages (Never alert()) -->
+  <div id="toast-banner" class="fixed bottom-6 left-1/2 -translate-x-1/2 z-40 px-5 py-3 rounded-2xl bg-slate-900/95 border border-white/20 text-sm font-semibold text-white shadow-2xl opacity-0 pointer-events-none transition-opacity duration-300">
+    Message
+  </div>
+
+  <script type="module">
+    import * as THREE from 'three';
+
+    // =========================================================================
+    // 1. PROCEDURAL WEB AUDIO SYNTHESIZER (Zero External Audio Files)
+    // =========================================================================
+    class SoundEngine {
+      constructor() {
+        this.ctx = null;
+        this.windGain = null;
+        this.windFilter = null;
+        this.initialized = false;
+      }
+
+      init() {
+        if (this.initialized) {
+          if (this.ctx && this.ctx.state === 'suspended') this.ctx.resume();
+          return;
+        }
+        try {
+          const AudioCtx = window.AudioContext || window.webkitAudioContext;
+          this.ctx = new AudioCtx();
+          this.initialized = true;
+          this.setupWindSynth();
+        } catch (e) {
+          console.warn('Web Audio unavailable:', e);
+        }
+      }
+
+      setupWindSynth() {
+        if (!this.ctx) return;
+        // White noise buffer for rushing wind at high locomotion speeds
+        const bufferSize = this.ctx.sampleRate * 2;
+        const buffer = this.ctx.createBuffer(1, bufferSize, this.ctx.sampleRate);
+        const data = buffer.getChannelData(0);
+        for (let i = 0; i < bufferSize; i++) {
+          data[i] = Math.random() * 2 - 1;
+        }
+        const noise = this.ctx.createBufferSource();
+        noise.buffer = buffer;
+        noise.loop = true;
+
+        this.windFilter = this.ctx.createBiquadFilter();
+        this.windFilter.type = 'bandpass';
+        this.windFilter.frequency.value = 320;
+        this.windFilter.Q.value = 1.8;
+
+        this.windGain = this.ctx.createGain();
+        this.windGain.gain.value = 0.0;
+
+        noise.connect(this.windFilter);
+        this.windFilter.connect(this.windGain);
+        this.windGain.connect(this.ctx.destination);
+        noise.start();
+      }
+
+      updateWind(speed) {
+        if (!this.initialized || !this.windGain || !this.ctx) return;
+        const norm = Math.max(0, Math.min(1, (speed - 4.0) / 10.0));
+        const targetGain = norm * norm * 0.16;
+        const targetFreq = 260 + norm * 650;
+        this.windGain.gain.setTargetAtTime(targetGain, this.ctx.currentTime, 0.08);
+        this.windFilter.frequency.setTargetAtTime(targetFreq, this.ctx.currentTime, 0.08);
+      }
+
+      playSlap(intensity = 0.6, surfaceType = 'grass') {
+        if (!this.initialized || !this.ctx) return;
+        const now = this.ctx.currentTime;
+        const osc = this.ctx.createOscillator();
+        const gain = this.ctx.createGain();
+
+        // Different pitch characteristics for wood vs grass/stone
+        const baseFreq = surfaceType === 'wood' ? 165 : (surfaceType === 'bark' ? 135 : 105);
+        osc.type = surfaceType === 'wood' ? 'triangle' : 'sine';
+        osc.frequency.setValueAtTime(baseFreq + intensity * 65, now);
+        osc.frequency.exponentialRampToValueAtTime(38, now + 0.09);
+
+        const vol = Math.min(0.45, 0.08 + intensity * 0.32);
+        gain.gain.setValueAtTime(vol, now);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + 0.095);
+
+        osc.connect(gain);
+        gain.connect(this.ctx.destination);
+        osc.start(now);
+        osc.stop(now + 0.1);
+      }
+
+      playTagAlarm(isPlayerTagged = true) {
+        if (!this.initialized || !this.ctx) return;
+        const now = this.ctx.currentTime;
+        const freqs = isPlayerTagged ? [320, 220, 150] : [440, 587, 880];
+        freqs.forEach((f, idx) => {
+          const osc = this.ctx.createOscillator();
+          const gain = this.ctx.createGain();
+          osc.type = isPlayerTagged ? 'sawtooth' : 'triangle';
+          osc.frequency.setValueAtTime(f, now + idx * 0.09);
+          gain.gain.setValueAtTime(0.22, now + idx * 0.09);
+          gain.gain.exponentialRampToValueAtTime(0.001, now + idx * 0.09 + 0.24);
+          osc.connect(gain);
+          gain.connect(this.ctx.destination);
+          osc.start(now + idx * 0.09);
+          osc.stop(now + idx * 0.09 + 0.25);
+        });
+      }
+
+      playButtonClick() {
+        if (!this.initialized || !this.ctx) return;
+        const now = this.ctx.currentTime;
+        const osc = this.ctx.createOscillator();
+        const gain = this.ctx.createGain();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(620, now);
+        osc.frequency.exponentialRampToValueAtTime(920, now + 0.07);
+        gain.gain.setValueAtTime(0.2, now);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + 0.08);
+        osc.connect(gain);
+        gain.connect(this.ctx.destination);
+        osc.start(now);
+        osc.stop(now + 0.09);
+      }
+    }
+
+    const sound = new SoundEngine();
+
+    // =========================================================================
+    // 2. PROCEDURAL CANVAS TEXTURES (Crisp Low-Poly Forest Aesthetic)
+    // =========================================================================
+    function createProceduralTexture(type) {
+      const canvas = document.createElement('canvas');
+      canvas.width = 256;
+      canvas.height = 256;
+      const ctx = canvas.getContext('2d');
+
+      if (type === 'grass') {
+        ctx.fillStyle = '#3d8c40';
+        ctx.fillRect(0, 0, 256, 256);
+        for (let i = 0; i < 900; i++) {
+          ctx.fillStyle = Math.random() > 0.5 ? '#4ca64f' : '#2f7332';
+          ctx.fillRect(Math.random() * 256, Math.random() * 256, 4, 8);
+        }
+      } else if (type === 'bark') {
+        ctx.fillStyle = '#5c3a21';
+        ctx.fillRect(0, 0, 256, 256);
+        for (let i = 0; i < 60; i++) {
+          ctx.fillStyle = i % 2 === 0 ? '#472b16' : '#6e472b';
+          ctx.fillRect(i * 4.3, 0, 3, 256);
+        }
+      } else if (type === 'wood') {
+        ctx.fillStyle = '#a47148';
+        ctx.fillRect(0, 0, 256, 256);
+        ctx.fillStyle = '#825634';
+        for (let y = 0; y < 256; y += 32) {
+          ctx.fillRect(0, y, 256, 3);
+        }
+      } else if (type === 'rock') {
+        ctx.fillStyle = '#64748b';
+        ctx.fillRect(0, 0, 256, 256);
+        for (let i = 0; i < 300; i++) {
+          ctx.fillStyle = Math.random() > 0.5 ? '#78889c' : '#4f5d70';
+          ctx.fillRect(Math.random() * 256, Math.random() * 256, 12, 12);
+        }
+      }
+
+      const tex = new THREE.CanvasTexture(canvas);
+      tex.wrapS = THREE.RepeatWrapping;
+      tex.wrapT = THREE.RepeatWrapping;
+      return tex;
+    }
+
+    const grassTex = createProceduralTexture('grass');
+    grassTex.repeat.set(28, 28);
+    const barkTex = createProceduralTexture('bark');
+    barkTex.repeat.set(2, 6);
+    const woodTex = createProceduralTexture('wood');
+    woodTex.repeat.set(2, 2);
+    const rockTex = createProceduralTexture('rock');
+    rockTex.repeat.set(8, 3);
+
+    // =========================================================================
+    // 3. THREE.JS RENDERER, SCENE, LIGHTING & SKY
+    // =========================================================================
+    const canvas = document.getElementById('game-canvas');
+    const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.xr.enabled = true;
+
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color('#7dd3fc');
+    scene.fog = new THREE.FogExp2('#93c5fd', 0.0085);
+
+    // Camera & Player Rig (Locomotion moves playerRig, VR headset moves camera inside it)
+    const playerRig = new THREE.Group();
+    playerRig.position.set(0, 2.2, 8);
+    scene.add(playerRig);
+
+    const camera = new THREE.PerspectiveCamera(72, window.innerWidth / window.innerHeight, 0.08, 220);
+    camera.position.set(0, 1.6, 0);
+    playerRig.add(camera);
+
+    // Lighting
+    const hemiLight = new THREE.HemisphereLight('#e0f2fe', '#2d5a27', 0.95);
+    scene.add(hemiLight);
+
+    const dirLight = new THREE.DirectionalLight('#fffbeb', 1.35);
+    dirLight.position.set(28, 46, 22);
+    dirLight.castShadow = true;
+    dirLight.shadow.mapSize.width = 1024;
+    dirLight.shadow.mapSize.height = 1024;
+    dirLight.shadow.camera.near = 5;
+    dirLight.shadow.camera.far = 115;
+    const d = 42;
+    dirLight.shadow.camera.left = -d;
+    dirLight.shadow.camera.right = d;
+    dirLight.shadow.camera.top = d;
+    dirLight.shadow.camera.bottom = -d;
+    scene.add(dirLight);
+
+    // =========================================================================
+    // 4. COLLISION WORLD & FOREST ARENA BUILDER
+    // =========================================================================
+    // Stores all solid surfaces for fast VR hand & body collision checks
+    const colliders = []; // { mesh, box: Box3, surfaceType: 'grass'|'wood'|'bark'|'rock', isSlope?: boolean }
+
+    const materials = {
+      grass: new THREE.MeshStandardMaterial({ map: grassTex, roughness: 0.9 }),
+      bark: new THREE.MeshStandardMaterial({ map: barkTex, roughness: 0.85 }),
+      wood: new THREE.MeshStandardMaterial({ map: woodTex, roughness: 0.75 }),
+      rock: new THREE.MeshStandardMaterial({ map: rockTex, roughness: 0.9 }),
+      leaves: new THREE.MeshStandardMaterial({ color: '#22c55e', roughness: 0.8 }),
+      leavesDark: new THREE.MeshStandardMaterial({ color: '#15803d', roughness: 0.85 }),
+      lava: new THREE.MeshStandardMaterial({ color: '#ff4500', emissive: '#ff3300', emissiveIntensity: 0.75, roughness: 0.4 }),
+      furNormal: new THREE.MeshStandardMaterial({ color: '#3b2f2f', roughness: 0.8 }),
+      furRunner: new THREE.MeshStandardMaterial({ color: '#10b981', roughness: 0.7 }),
+      skin: new THREE.MeshStandardMaterial({ color: '#d6a374', roughness: 0.75 })
+    };
+
+    function addSolidBox(w, h, d, x, y, z, mat, surfaceType = 'wood', rx = 0, ry = 0, rz = 0) {
+      const geo = new THREE.BoxGeometry(w, h, d);
+      const mesh = new THREE.Mesh(geo, mat);
+      mesh.position.set(x, y, z);
+      mesh.rotation.set(rx, ry, rz);
+      mesh.castShadow = true;
+      mesh.receiveShadow = true;
+      scene.add(mesh);
+      mesh.updateMatrixWorld(true);
+
+      // For rotated ramps/walls we store OBB info (inverse matrix + half extents)
+      const invMatrix = new THREE.Matrix4().copy(mesh.matrixWorld).invert();
+      colliders.push({
+        mesh,
+        invMatrix,
+        halfExtents: new THREE.Vector3(w * 0.5, h * 0.5, d * 0.5),
+        surfaceType
+      });
+      return mesh;
+    }
+
+    // Terrain height function for rolling forest floor
+    function getTerrainHeight(x, z) {
+      // Flat central spawn area around (0, 8) and stump (0, 0)
+      const distCenter = Math.hypot(x, z);
+      const flatFactor = Math.min(1, Math.max(0, (distCenter - 7) / 12));
+      const hills = (Math.sin(x * 0.09) * Math.cos(z * 0.09) * 1.4 + Math.sin(x * 0.04 + z * 0.05) * 1.1) * flatFactor;
+      return hills;
+    }
+
+    function buildForestArena() {
+      // 1. Rolling Grass Ground Mesh
+      const groundGeo = new THREE.PlaneGeometry(96, 96, 48, 48);
+      groundGeo.rotateX(-Math.PI / 2);
+      const posAttr = groundGeo.attributes.position;
+      for (let i = 0; i < posAttr.count; i++) {
+        const vx = posAttr.getX(i);
+        const vz = posAttr.getZ(i);
+        posAttr.setY(i, getTerrainHeight(vx, vz));
+      }
+      groundGeo.computeVertexNormals();
+      const groundMesh = new THREE.Mesh(groundGeo, materials.grass);
+      groundMesh.receiveShadow = true;
+      scene.add(groundMesh);
+
+      // 2. Surrounding Tall Canyon Walls (Prevents falling out of bounds)
+      const arenaRadius = 42;
+      const wallSegments = 16;
+      for (let i = 0; i < wallSegments; i++) {
+        const angle = (i / wallSegments) * Math.PI * 2;
+        const wx = Math.cos(angle) * arenaRadius;
+        const wz = Math.sin(angle) * arenaRadius;
+        addSolidBox(18, 22, 3, wx, 9, wz, materials.rock, 'rock', 0, -angle + Math.PI / 2, 0);
+      }
+
+      // 3. Central Stump / Gazebo Hub (Iconic Gorilla Tag Spawn Hub)
+      addSolidBox(8.5, 1.2, 8.5, 0, 0.5, -2, materials.bark, 'bark');
+      // Stump Roof Pillars & Canopy
+      const pillarOffsets = [[-3.4, -5.4], [3.4, -5.4], [-3.4, 1.4], [3.4, 1.4]];
+      pillarOffsets.forEach(([px, pz]) => {
+        addSolidBox(0.75, 4.4, 0.75, px, 3.1, pz, materials.bark, 'bark');
+      });
+      addSolidBox(9.6, 0.7, 9.6, 0, 5.5, -2, materials.wood, 'wood');
+      // Ramp up onto Stump Floor
+      addSolidBox(3.4, 0.4, 4.2, 0, 0.55, 3.6, materials.wood, 'wood', -0.26, 0, 0);
+
+      // 4. Giant Climbable Redwood Trees with Branch Rungs & Treehouse Platforms
+      const treeSpecs = [
+        { x: -14, z: -10, h: 16, r: 1.5, platformY: 6.5 },
+        { x: 15, z: -9, h: 17, r: 1.6, platformY: 7.0 },
+        { x: -16, z: 14, h: 15, r: 1.4, platformY: 5.8 },
+        { x: 16, z: 13, h: 16, r: 1.5, platformY: 6.2 },
+        { x: 0, z: -22, h: 18, r: 1.7, platformY: 7.5 },
+        { x: -26, z: 2, h: 16, r: 1.5, platformY: 6.0 },
+        { x: 26, z: 1, h: 16, r: 1.5, platformY: 6.0 }
+      ];
+
+      treeSpecs.forEach((t, idx) => {
+        const baseY = getTerrainHeight(t.x, t.z);
+        // Trunk collider (square box trunk makes pinch-climbing & slapping super reliable in VR!)
+        addSolidBox(t.r * 2, t.h, t.r * 2, t.x, baseY + t.h * 0.5 - 1, t.z, materials.bark, 'bark');
+
+        // Climbable staggered branches around the trunk
+        for (let b = 0; b < 4; b++) {
+          const bAngle = (b * Math.PI * 0.5) + idx;
+          const by = baseY + 2.2 + b * 1.45;
+          const bx = t.x + Math.cos(bAngle) * (t.r + 0.95);
+          const bz = t.z + Math.sin(bAngle) * (t.r + 0.95);
+          addSolidBox(2.2, 0.45, 0.85, bx, by, bz, materials.bark, 'bark', 0, -bAngle, 0);
+        }
+
+        // Elevated Treehouse Platform
+        addSolidBox(5.6, 0.5, 5.6, t.x, baseY + t.platformY, t.z, materials.wood, 'wood');
+
+        // Lush Low-Poly Foliage Canopy at top
+        const crown = new THREE.Mesh(
+          new THREE.DodecahedronGeometry(4.8, 1),
+          idx % 2 === 0 ? materials.leaves : materials.leavesDark
+        );
+        crown.position.set(t.x, baseY + t.h - 0.5, t.z);
+        crown.castShadow = true;
+        scene.add(crown);
+      });
+
+      // 5. Sky Bridges Connecting Treehouses
+      // Bridge between Tree 0 (-14, -10) and Tree 4 (0, -22)
+      addSolidBox(2.2, 0.35, 17.5, -7, 7.0, -16, materials.wood, 'wood', 0.05, -0.84, 0);
+      // Bridge between Tree 1 (15, -9) and Tree 4 (0, -22)
+      addSolidBox(2.2, 0.35, 18.0, 7.5, 7.2, -15.5, materials.wood, 'wood', 0.04, 0.85, 0);
+      // Bridge between Tree 0 (-14, -10) and Stump Roof (0, -2)
+      addSolidBox(2.0, 0.35, 12.5, -7, 6.0, -6, materials.wood, 'wood', -0.08, 1.05, 0);
+
+      // 6. Slanted Wall-Climb / Lucio Wall-Run V-Wedge (Classic Gorilla Tag Feature!)
+      addSolidBox(1.0, 9.5, 11.0, -8.5, 4.5, 16.5, materials.wood, 'wood', 0, 0.25, -0.22);
+      addSolidBox(1.0, 9.5, 11.0, -3.5, 4.5, 16.5, materials.wood, 'wood', 0, -0.25, 0.22);
+
+      // 7. Parkour Stepping Stones & Ramps
+      addSolidBox(3.5, 0.45, 7.5, 9.5, 2.2, 6.5, materials.wood, 'wood', -0.35, 0.4, 0);
+      addSolidBox(3.2, 1.2, 3.2, 11.5, 3.5, 2.5, materials.rock, 'rock');
+      addSolidBox(3.2, 1.2, 3.2, 13.5, 4.9, -2.5, materials.rock, 'rock');
+    }
+
+    buildForestArena();
+
+    // =========================================================================
+    // 5. DIEGETIC IN-WORLD SCOREBOARD & PHYSICAL PRESSABLE BUTTON ON STUMP
+    // =========================================================================
+    const boardCanvas = document.createElement('canvas');
+    boardCanvas.width = 512;
+    boardCanvas.height = 256;
+    const boardCtx = boardCanvas.getContext('2d');
+    const boardTex = new THREE.CanvasTexture(boardCanvas);
+
+    const scoreboardMesh = new THREE.Mesh(
+      new THREE.PlaneGeometry(3.4, 1.7),
+      new THREE.MeshBasicMaterial({ map: boardTex })
+    );
+    scoreboardMesh.position.set(0, 3.3, -5.0);
+    scene.add(scoreboardMesh);
+
+    // Physical Pressable VR Button on Stump Pillar (Slap with hand to Reset / Cycle Difficulty)
+    const buttonBase = new THREE.Mesh(
+      new THREE.BoxGeometry(0.7, 0.7, 0.25),
+      new THREE.MeshStandardMaterial({ color: '#1e293b' })
+    );
+    buttonBase.position.set(2.3, 2.3, -5.0);
+    scene.add(buttonBase);
+
+    const buttonCap = new THREE.Mesh(
+      new THREE.BoxGeometry(0.5, 0.5, 0.22),
+      new THREE.MeshStandardMaterial({ color: '#22c55e', emissive: '#16a34a', emissiveIntensity: 0.4 })
+    );
+    buttonCap.position.set(2.3, 2.3, -4.85);
+    scene.add(buttonCap);
+
+    // =========================================================================
+    // 6. VR CONTROLLERS, GORILLA HANDS & PLAYER BODY RIG
+    // =========================================================================
+    function createGorillaHandMesh(isLeft) {
+      const handGroup = new THREE.Group();
+
+      // Wristband
+      const band = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.052, 0.055, 0.045, 12),
+        new THREE.MeshStandardMaterial({ color: '#facc15', roughness: 0.4 })
+      );
+      band.rotation.x = Math.PI / 2;
+      band.position.z = 0.04;
+      handGroup.add(band);
+
+      // Gorilla Palm / Fist
+      const palm = new THREE.Mesh(
+        new THREE.BoxGeometry(0.095, 0.065, 0.11),
+        materials.furNormal.clone()
+      );
+      palm.castShadow = true;
+      handGroup.add(palm);
+
+      // Knuckle Pads
+      const knuckles = new THREE.Mesh(
+        new THREE.BoxGeometry(0.088, 0.045, 0.05),
+        materials.skin
+      );
+      knuckles.position.set(0, -0.015, -0.045);
+      handGroup.add(knuckles);
+
+      // Thumb
+      const thumb = new THREE.Mesh(
+        new THREE.BoxGeometry(0.03, 0.03, 0.055),
+        materials.skin
+      );
+      thumb.position.set(isLeft ? 0.052 : -0.052, -0.01, -0.015);
+      thumb.rotation.y = isLeft ? -0.4 : 0.4;
+      handGroup.add(thumb);
+
+      return { group: handGroup, palmMesh: palm };
+    }
+
+    const leftHandVisual = createGorillaHandMesh(true);
+    const rightHandVisual = createGorillaHandMesh(false);
+
+    // WebXR Controller Grips
+    const controller0 = renderer.xr.getControllerGrip(0);
+    const controller1 = renderer.xr.getControllerGrip(1);
+    playerRig.add(controller0);
+    playerRig.add(controller1);
+
+    // Track handedness dynamically when controllers connect
+    const handControllers = [
+      {
+        grip: controller0,
+        visual: leftHandVisual,
+        prevWorldPos: new THREE.Vector3(),
+        worldPos: new THREE.Vector3(),
+        velocity: new THREE.Vector3(),
+        initialized: false,
+        inputSource: null,
+        cooldown: 0
+      },
+      {
+        grip: controller1,
+        visual: rightHandVisual,
+        prevWorldPos: new THREE.Vector3(),
+        worldPos: new THREE.Vector3(),
+        velocity: new THREE.Vector3(),
+        initialized: false,
+        inputSource: null,
+        cooldown: 0
+      }
+    ];
+
+    controller0.add(leftHandVisual.group);
+    controller1.add(rightHandVisual.group);
+
+    controller0.addEventListener('connected', (e) => {
+      handControllers[0].inputSource = e.data;
+      handControllers[0].initialized = false;
+    });
+    controller0.addEventListener('disconnected', () => {
+      handControllers[0].inputSource = null;
+    });
+    controller1.addEventListener('connected', (e) => {
+      handControllers[1].inputSource = e.data;
+      handControllers[1].initialized = false;
+    });
+    controller1.addEventListener('disconnected', () => {
+      handControllers[1].inputSource = null;
+    });
+
+    // Subtle Player Torso below Headset Camera (Visible when looking down in VR!)
+    const playerTorso = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.18, 0.22, 0.55, 12),
+      materials.furNormal.clone()
+    );
+    playerTorso.position.set(0, -0.45, 0.05);
+    camera.add(playerTorso);
+
+    // =========================================================================
+    // 7. TAG GAMEPLAY STATE & AI LAVA MONKEYS
+    // =========================================================================
+    const gameState = {
+      playerIsLava: false,
+      survivalTime: 0,
+      difficultyIndex: 0,
+      difficulties: [
+        { name: 'CHILL', count: 2, speed: 4.6, jumpForce: 6.8 },
+        { name: 'FOREST', count: 3, speed: 6.1, jumpForce: 7.6 },
+        { name: 'COMPETITIVE', count: 4, speed: 7.5, jumpForce: 8.4 }
+      ],
+      buttonCooldown: 0,
+      tagImmunity: 0
+    };
+
+    const aiMonkeys = [];
+
+    function createMonkeyCharacter(isLava) {
+      const root = new THREE.Group();
+
+      const bodyMat = isLava ? materials.lava : materials.furRunner;
+
+      // Torso
+      const torso = new THREE.Mesh(new THREE.BoxGeometry(0.65, 0.72, 0.45), bodyMat);
+      torso.position.y = 0.65;
+      torso.castShadow = true;
+      root.add(torso);
+
+      // Head
+      const head = new THREE.Mesh(new THREE.BoxGeometry(0.52, 0.5, 0.5), bodyMat);
+      head.position.y = 1.24;
+      head.castShadow = true;
+      root.add(head);
+
+      // Face / Muzzle
+      const face = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.28, 0.14), materials.skin);
+      face.position.set(0, 1.18, 0.24);
+      root.add(face);
+
+      // Glowing Eyes
+      const eyeMat = new THREE.MeshBasicMaterial({ color: isLava ? '#fef08a' : '#0f172a' });
+      const leftEye = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.08, 0.05), eyeMat);
+      leftEye.position.set(-0.1, 1.26, 0.27);
+      const rightEye = leftEye.clone();
+      rightEye.position.x = 0.1;
+      root.add(leftEye, rightEye);
+
+      // Long Gorilla Arms (Animated swinging during hops!)
+      const leftArm = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.85, 0.18), bodyMat);
+      leftArm.position.set(-0.46, 0.58, 0.12);
+      leftArm.rotation.x = -0.35;
+      leftArm.castShadow = true;
+      root.add(leftArm);
+
+      const rightArm = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.85, 0.18), bodyMat);
+      rightArm.position.set(0.46, 0.58, 0.12);
+      rightArm.rotation.x = -0.35;
+      rightArm.castShadow = true;
+      root.add(rightArm);
+
+      scene.add(root);
+
+      return {
+        root,
+        torso,
+        head,
+        leftArm,
+        rightArm,
+        isLava,
+        velocity: new THREE.Vector3(),
+        hopTimer: Math.random() * 0.8,
+        animPhase: Math.random() * Math.PI * 2
+      };
+    }
+
+    function setMonkeyRole(monkey, isLava) {
+      monkey.isLava = isLava;
+      const mat = isLava ? materials.lava : materials.furRunner;
+      monkey.torso.material = mat;
+      monkey.head.material = mat;
+      monkey.leftArm.material = mat;
+      monkey.rightArm.material = mat;
+    }
+
+    function updatePlayerAppearance() {
+      const mat = gameState.playerIsLava ? materials.lava : materials.furNormal;
+      leftHandVisual.palmMesh.material = mat;
+      rightHandVisual.palmMesh.material = mat;
+      playerTorso.material = mat;
+
+      const badge = document.getElementById('hud-role-badge');
+      if (badge) {
+        if (gameState.playerIsLava) {
+          badge.textContent = 'LAVA MONKE (IT!)';
+          badge.className = 'px-2.5 py-1 rounded-lg text-xs font-bold bg-orange-500/25 text-orange-300 border border-orange-400/40';
+        } else {
+          badge.textContent = 'RUNNER MONKE';
+          badge.className = 'px-2.5 py-1 rounded-lg text-xs font-bold bg-emerald-500/20 text-emerald-300 border border-emerald-400/30';
+        }
+      }
+    }
+
+    function spawnRound(cycleDifficulty = false) {
+      if (cycleDifficulty) {
+        gameState.difficultyIndex = (gameState.difficultyIndex + 1) % gameState.difficulties.length;
+      }
+      // Clear existing AI monkeys
+      aiMonkeys.forEach((m) => scene.remove(m.root));
+      aiMonkeys.length = 0;
+
+      gameState.playerIsLava = false;
+      gameState.survivalTime = 0;
+      gameState.tagImmunity = 2.0;
+      updatePlayerAppearance();
+
+      // Reset player to Stump spawn hub
+      playerRig.position.set(0, 1.3, -1.5);
+      playerVelocity.set(0, 0, 0);
+
+      const diff = gameState.difficulties[gameState.difficultyIndex];
+      const spawnPoints = [
+        [-18, -16],
+        [18, -16],
+        [-20, 18],
+        [20, 18]
+      ];
+
+      for (let i = 0; i < diff.count; i++) {
+        const [sx, sz] = spawnPoints[i % spawnPoints.length];
+        const monkey = createMonkeyCharacter(true);
+        monkey.root.position.set(sx, getTerrainHeight(sx, sz) + 0.5, sz);
+        aiMonkeys.push(monkey);
+      }
+
+      sound.playButtonClick();
+      updateScoreboardCanvas();
+    }
+
+    function updateScoreboardCanvas() {
+      const diff = gameState.difficulties[gameState.difficultyIndex];
+      const activeLava = aiMonkeys.filter((m) => m.isLava).length + (gameState.playerIsLava ? 1 : 0);
+
+      boardCtx.fillStyle = '#0f172a';
+      boardCtx.fillRect(0, 0, 512, 256);
+
+      // Border
+      boardCtx.strokeStyle = gameState.playerIsLava ? '#f97316' : '#22c55e';
+      boardCtx.lineWidth = 10;
+      boardCtx.strokeRect(8, 8, 496, 240);
+
+      boardCtx.fillStyle = '#ffffff';
+      boardCtx.font = 'bold 34px sans-serif';
+      boardCtx.textAlign = 'center';
+      boardCtx.fillText(`MONKE TAG • ${diff.name}`, 256, 54);
+
+      boardCtx.font = 'bold 28px sans-serif';
+      boardCtx.fillStyle = gameState.playerIsLava ? '#fb923c' : '#4ade80';
+      boardCtx.fillText(
+        gameState.playerIsLava ? 'STATUS: YOU ARE LAVA! TAG MONKES!' : 'STATUS: RUNNER — ESCAPE THE LAVA!',
+        256,
+        106
+      );
+
+      boardCtx.fillStyle = '#cbd5e1';
+      boardCtx.font = 'bold 26px monospace';
+      boardCtx.fillText(
+        `SURVIVED: ${gameState.survivalTime.toFixed(1)}s  |  LAVA: ${activeLava}`,
+        256,
+        160
+      );
+
+      boardCtx.fillStyle = '#94a3b8';
+      boardCtx.font = '20px sans-serif';
+      boardCtx.fillText('Slap the GREEN BUTTON on the right to Reset / Mode ->', 256, 214);
+
+      boardTex.needsUpdate = true;
+    }
+
+    // =========================================================================
+    // 8. GORILLA TAG HAND COLLISION & LOCOMOTION PHYSICS ENGINE
+    // =========================================================================
+    const playerVelocity = new THREE.Vector3();
+    const GRAVITY = -16.5;
+    const HAND_RADIUS = 0.085;
+    const PUSH_MULTIPLIER = 1.28; // Authentic snappy Gorilla Tag arm-push response
+    const MAX_SPEED = 14.5;
+
+    const tmpLocal = new THREE.Vector3();
+    const tmpClamped = new THREE.Vector3();
+    const tmpNormal = new THREE.Vector3();
+    const tmpWorldClosest = new THREE.Vector3();
+
+    // Checks if a sphere at `worldPoint` with `radius` intersects any solid world surface
+    function collideSphereWithWorld(worldPoint, radius) {
+      let hit = false;
+      let deepestPenetration = 0;
+      const bestNormal = new THREE.Vector3();
+      const bestClosest = new THREE.Vector3();
+      let bestSurface = 'grass';
+
+      // 1. Check Terrain Floor
+      const floorY = getTerrainHeight(worldPoint.x, worldPoint.z);
+      const floorPen = (floorY + radius) - worldPoint.y;
+      if (floorPen > 0) {
+        hit = true;
+        deepestPenetration = floorPen;
+        bestNormal.set(0, 1, 0);
+        bestClosest.set(worldPoint.x, floorY, worldPoint.z);
+        bestSurface = 'grass';
+      }
+
+      // 2. Check All OBB Colliders (Trees, Ramps, Platforms, Stump, Canyon Walls)
+      for (let i = 0; i < colliders.length; i++) {
+        const col = colliders[i];
+        tmpLocal.copy(worldPoint).applyMatrix4(col.invMatrix);
+
+        const hx = col.halfExtents.x;
+        const hy = col.halfExtents.y;
+        const hz = col.halfExtents.z;
+
+        // Fast AABB rejection in local space
+        if (
+          Math.abs(tmpLocal.x) > hx + radius ||
+          Math.abs(tmpLocal.y) > hy + radius ||
+          Math.abs(tmpLocal.z) > hz + radius
+        ) {
+          continue;
+        }
+
+        tmpClamped.set(
+          Math.max(-hx, Math.min(hx, tmpLocal.x)),
+          Math.max(-hy, Math.min(hy, tmpLocal.y)),
+          Math.max(-hz, Math.min(hz, tmpLocal.z))
+        );
+
+        const distSq = tmpLocal.distanceToSquared(tmpClamped);
+        if (distSq < radius * radius) {
+          const dist = Math.sqrt(distSq);
+          const pen = radius - dist;
+          if (pen > deepestPenetration) {
+            hit = true;
+            deepestPenetration = pen;
+            bestSurface = col.surfaceType;
+
+            if (dist > 0.0001) {
+              tmpNormal.subVectors(tmpLocal, tmpClamped).divideScalar(dist);
+            } else {
+              tmpNormal.set(0, 1, 0);
+            }
+            // Transform normal & closest point back to world space
+            tmpWorldClosest.copy(tmpClamped).applyMatrix4(col.mesh.matrixWorld);
+            bestClosest.copy(tmpWorldClosest);
+            bestNormal.transformDirection(col.mesh.matrixWorld).normalize();
+          }
+        }
+      }
+
+      return hit ? { normal: bestNormal, closest: bestClosest, penetration: deepestPenetration, surface: bestSurface } : null;
+    }
+
+    function triggerControllerHaptics(inputSource, intensity = 0.65, durationMs = 45) {
+      if (!inputSource || !inputSource.gamepad) return;
+      const gp = inputSource.gamepad;
+      if (gp.hapticActuators && gp.hapticActuators.length > 0) {
+        try {
+          gp.hapticActuators[0].pulse(Math.min(1, intensity), durationMs);
+        } catch (_) {}
+      }
+    }
+
+    function updateVRHandLocomotion(dt) {
+      let anyHandGrounded = false;
+
+      handControllers.forEach((hc) => {
+        if (hc.cooldown > 0) hc.cooldown -= dt;
+
+        // Get current world position of controller grip
+        hc.grip.getWorldPosition(hc.worldPos);
+
+        if (!hc.initialized) {
+          hc.prevWorldPos.copy(hc.worldPos);
+          hc.initialized = true;
+          return;
+        }
+
+        // Compute hand velocity relative to the player rig (so moving the rig doesn't create phantom hand velocity)
+        const rawDelta = new THREE.Vector3().subVectors(hc.worldPos, hc.prevWorldPos);
+        hc.velocity.copy(rawDelta).divideScalar(Math.max(dt, 0.004));
+
+        // Check physical pressable button on Stump wall
+        if (gameState.buttonCooldown <= 0 && hc.worldPos.distanceTo(buttonCap.position) < 0.42) {
+          gameState.buttonCooldown = 1.0;
+          buttonCap.position.z = -4.93;
+          setTimeout(() => { buttonCap.position.z = -4.85; }, 220);
+          triggerControllerHaptics(hc.inputSource, 0.9, 90);
+          spawnRound(true);
+          showToast(`Mode: ${gameState.difficulties[gameState.difficultyIndex].name} — Round Reset!`);
+        }
+
+        // Check hand collision with world geometry
+        const contact = collideSphereWithWorld(hc.worldPos, HAND_RADIUS);
+        if (contact) {
+          anyHandGrounded = true;
+
+          // Clamp visual hand mesh onto surface so hands don't sink through walls/floor
+          hc.visual.group.position.set(0, 0, 0);
+          const worldTarget = contact.closest.clone().addScaledVector(contact.normal, HAND_RADIUS);
+          hc.grip.worldToLocal(worldTarget);
+          hc.visual.group.position.copy(worldTarget);
+
+          // Gorilla Tag push impulse: pushing hand INTO/ALONG a surface launches body in opposite direction!
+          const handSpeed = hc.velocity.length();
+          if (handSpeed > 0.35) {
+            // Desired reaction velocity is opposite of hand movement
+            const reactionVel = hc.velocity.clone().multiplyScalar(-PUSH_MULTIPLIER);
+
+            // Ensure pushing downward or into a wall gives clean lift/rebound along surface normal
+            const inwardSpeed = -hc.velocity.dot(contact.normal);
+            if (inwardSpeed > 0.2) {
+              reactionVel.addScaledVector(contact.normal, inwardSpeed * 0.45);
+            }
+
+            // Blend reaction velocity strongly so rapid hand slaps feel crisp and responsive
+            playerVelocity.lerp(reactionVel, Math.min(1, dt * 24));
+
+            if (hc.cooldown <= 0 && handSpeed > 1.1) {
+              const hitStrength = Math.min(1, handSpeed / 6.5);
+              sound.playSlap(hitStrength, contact.surface);
+              triggerControllerHaptics(hc.inputSource, hitStrength * 0.85, 42);
+              hc.cooldown = 0.11;
+            }
+          } else {
+            // Hand resting on surface -> gentle grip friction for wall-holding
+            playerVelocity.multiplyScalar(Math.pow(0.08, dt));
+          }
+        } else {
+          // Return visual hand smoothly to controller grip origin when airborne
+          hc.visual.group.position.lerp(new THREE.Vector3(0, 0, 0), Math.min(1, dt * 20));
+        }
+
+        hc.prevWorldPos.copy(hc.worldPos);
+      });
+
+      return anyHandGrounded;
+    }
+
+    // =========================================================================
+    // 9. DESKTOP / MOBILE FALLBACK CONTROLS (Playable Without Headset)
+    // =========================================================================
+    const keys = {};
+    let desktopModeActive = false;
+    let isPointerDragging = false;
+    let prevPointerX = 0;
+    let prevPointerY = 0;
+    let yaw = 0;
+    let pitch = 0;
+
+    window.addEventListener('keydown', (e) => {
+      keys[e.code] = true;
+      if (e.code === 'KeyR') spawnRound(false);
+      if (e.code === 'Space' && !renderer.xr.isPresenting) {
+        triggerDesktopSlapJump();
+      }
+    });
+    window.addEventListener('keyup', (e) => {
+      keys[e.code] = false;
+    });
+
+    canvas.addEventListener('pointerdown', (e) => {
+      sound.init();
+      if (renderer.xr.isPresenting) return;
+      isPointerDragging = true;
+      prevPointerX = e.clientX;
+      prevPointerY = e.clientY;
+    });
+
+    window.addEventListener('pointermove', (e) => {
+      if (!isPointerDragging || renderer.xr.isPresenting) return;
+      const dx = e.clientX - prevPointerX;
+      const dy = e.clientY - prevPointerY;
+      prevPointerX = e.clientX;
+      prevPointerY = e.clientY;
+      yaw -= dx * 0.0042;
+      pitch = Math.max(-1.25, Math.min(1.25, pitch - dy * 0.0042));
+      camera.rotation.order = 'YXZ';
+      camera.rotation.y = yaw;
+      camera.rotation.x = pitch;
+    });
+
+    window.addEventListener('pointerup', (e) => {
+      if (isPointerDragging && !renderer.xr.isPresenting) {
+        // Quick tap/click triggers a Gorilla hand-slap leap forward & up!
+        triggerDesktopSlapJump();
+      }
+      isPointerDragging = false;
+    });
+
+    function triggerDesktopSlapJump() {
+      sound.init();
+      const forward = new THREE.Vector3(0, 0, -1).applyQuaternion(camera.quaternion);
+      forward.y = 0;
+      if (forward.lengthSq() > 0.001) forward.normalize();
+      playerVelocity.x = forward.x * 6.8;
+      playerVelocity.z = forward.z * 6.8;
+      playerVelocity.y = 7.4;
+      sound.playSlap(0.75, 'grass');
+    }
+
+    function updateDesktopMovement(dt) {
+      if (renderer.xr.isPresenting) return;
+      const moveDir = new THREE.Vector3();
+      const forward = new THREE.Vector3(-Math.sin(yaw), 0, -Math.cos(yaw));
+      const right = new THREE.Vector3(Math.cos(yaw), 0, -Math.sin(yaw));
+
+      if (keys['KeyW'] || keys['ArrowUp']) moveDir.add(forward);
+      if (keys['KeyS'] || keys['ArrowDown']) moveDir.sub(forward);
+      if (keys['KeyD'] || keys['ArrowRight']) moveDir.add(right);
+      if (keys['KeyA'] || keys['ArrowLeft']) moveDir.sub(right);
+
+      if (moveDir.lengthSq() > 0) {
+        moveDir.normalize();
+        playerVelocity.x = THREE.MathUtils.lerp(playerVelocity.x, moveDir.x * 7.2, dt * 8);
+        playerVelocity.z = THREE.MathUtils.lerp(playerVelocity.z, moveDir.z * 7.2, dt * 8);
+      }
+    }
+
+    // =========================================================================
+    // 10. PLAYER BODY COLLISION & AI LAVA MONKEY BEHAVIOR
+    // =========================================================================
+    function updatePlayerPhysics(dt) {
+      const anyHandGrounded = renderer.xr.isPresenting ? updateVRHandLocomotion(dt) : false;
+      updateDesktopMovement(dt);
+
+      // Gravity
+      playerVelocity.y += GRAVITY * dt;
+
+      // Air drag
+      playerVelocity.x *= Math.pow(0.72, dt);
+      playerVelocity.z *= Math.pow(0.72, dt);
+
+      // Clamp terminal speed
+      if (playerVelocity.length() > MAX_SPEED) {
+        playerVelocity.setLength(MAX_SPEED);
+      }
+
+      // Integrate position
+      playerRig.position.addScaledVector(playerVelocity, dt);
+
+      // Keep inside arena boundary radius
+      const radialDist = Math.hypot(playerRig.position.x, playerRig.position.z);
+      if (radialDist > 38.5) {
+        const scale = 38.5 / radialDist;
+        playerRig.position.x *= scale;
+        playerRig.position.z *= scale;
+      }
+
+      // Player Body / Head Capsule Collision with Ground & Platforms
+      const headWorldPos = new THREE.Vector3();
+      camera.getWorldPosition(headWorldPos);
+
+      // Body base check (feet/torso sphere below camera)
+      const bodyFootPos = new THREE.Vector3(headWorldPos.x, playerRig.position.y + 0.35, headWorldPos.z);
+      const bodyHit = collideSphereWithWorld(bodyFootPos, 0.38);
+      if (bodyHit) {
+        playerRig.position.addScaledVector(bodyHit.normal, bodyHit.penetration);
+        if (bodyHit.normal.y > 0.5 && playerVelocity.y < 0) {
+          playerVelocity.y = 0;
+          if (!anyHandGrounded) {
+            playerVelocity.x *= Math.pow(0.06, dt);
+            playerVelocity.z *= Math.pow(0.06, dt);
+          }
+        }
+      }
+
+      // Head collision so camera never clips into ceilings/tree trunks
+      camera.getWorldPosition(headWorldPos);
+      const headHit = collideSphereWithWorld(headWorldPos, 0.24);
+      if (headHit) {
+        playerRig.position.addScaledVector(headHit.normal, headHit.penetration);
+        const vn = playerVelocity.dot(headHit.normal);
+        if (vn < 0) playerVelocity.addScaledVector(headHit.normal, -vn);
+      }
+
+      // Update wind rush audio
+      sound.updateWind(playerVelocity.length());
+    }
+
+    function updateAIMonkeys(dt) {
+      const diff = gameState.difficulties[gameState.difficultyIndex];
+      const playerHead = new THREE.Vector3();
+      camera.getWorldPosition(playerHead);
+      const playerGroundPos = new THREE.Vector3(playerHead.x, playerRig.position.y, playerHead.z);
+
+      let remainingRunners = 0;
+
+      aiMonkeys.forEach((m) => {
+        if (!m.isLava) remainingRunners++;
+
+        const toPlayer = new THREE.Vector3().subVectors(playerGroundPos, m.root.position);
+        toPlayer.y = 0;
+        const dist = toPlayer.length();
+
+        // Determine AI steering target:
+        // If AI is Lava & Player is Runner -> Chase Player!
+        // If Player is Lava & AI is Runner -> Flee away from Player!
+        const moveDir = new THREE.Vector3();
+        if (m.isLava && !gameState.playerIsLava) {
+          if (dist > 0.1) moveDir.copy(toPlayer).normalize();
+        } else if (!m.isLava && gameState.playerIsLava) {
+          if (dist > 0.1) moveDir.copy(toPlayer).normalize().negate();
+          // Keep fleeing monkeys inside the forest arena
+          if (m.root.position.length() > 30) {
+            moveDir.add(m.root.position.clone().negate().setY(0).normalize().multiplyScalar(1.5)).normalize();
+          }
+        } else {
+          // Wander around center when idle
+          moveDir.set(Math.sin(performance.now() * 0.001 + m.animPhase), 0, Math.cos(performance.now() * 0.001 + m.animPhase)).normalize();
+        }
+
+        // Gorilla-style hopping locomotion
+        m.hopTimer -= dt;
+        const floorY = getTerrainHeight(m.root.position.x, m.root.position.z);
+        const onGround = m.root.position.y <= floorY + 0.06;
+
+        if (onGround && m.hopTimer <= 0) {
+          m.velocity.x = moveDir.x * diff.speed;
+          m.velocity.z = moveDir.z * diff.speed;
+          // Jump higher if player is perched up on a treehouse or stump!
+          const heightDiff = playerGroundPos.y - m.root.position.y;
+          m.velocity.y = heightDiff > 1.8 ? diff.jumpForce * 1.32 : diff.jumpForce * 0.85;
+          m.hopTimer = 0.42 + Math.random() * 0.25;
+        }
+
+        m.velocity.y += GRAVITY * dt;
+        m.root.position.addScaledVector(m.velocity, dt);
+
+        // Ground & platform landing for AI
+        const newFloor = getTerrainHeight(m.root.position.x, m.root.position.z);
+        if (m.root.position.y < newFloor) {
+          m.root.position.y = newFloor;
+          m.velocity.y = 0;
+          m.velocity.x *= 0.65;
+          m.velocity.z *= 0.65;
+        }
+
+        // Keep AI inside canyon walls
+        const r = Math.hypot(m.root.position.x, m.root.position.z);
+        if (r > 37) {
+          m.root.position.x *= 37 / r;
+          m.root.position.z *= 37 / r;
+        }
+
+        // Face movement direction & swing gorilla arms
+        if (moveDir.lengthSq() > 0.01) {
+          const targetYaw = Math.atan2(moveDir.x, moveDir.z);
+          m.root.rotation.y = targetYaw;
+        }
+        m.animPhase += dt * 11;
+        m.leftArm.rotation.x = -0.35 + Math.sin(m.animPhase) * 0.75;
+        m.rightArm.rotation.x = -0.35 - Math.sin(m.animPhase) * 0.75;
+
+        // Tag Collision Check between Player & AI Monkey
+        const tagDist = m.root.position.distanceTo(playerGroundPos);
+        if (tagDist < 1.25 && gameState.tagImmunity <= 0) {
+          if (m.isLava && !gameState.playerIsLava) {
+            // Player got tagged by a Lava Monkey!
+            gameState.playerIsLava = true;
+            gameState.tagImmunity = 1.2;
+            setMonkeyRole(m, false); // Swap roles so player has green runners to chase!
+            updatePlayerAppearance();
+            sound.playTagAlarm(true);
+            handControllers.forEach((hc) => triggerControllerHaptics(hc.inputSource, 1.0, 260));
+            showToast('TAGGED! Your hands are LAVA — Chase & tag the green monkes!');
+            updateScoreboardCanvas();
+          } else if (!m.isLava && gameState.playerIsLava) {
+            // Lava Player tagged a Green Runner Monkey!
+            setMonkeyRole(m, true);
+            gameState.tagImmunity = 0.8;
+            sound.playTagAlarm(false);
+            handControllers.forEach((hc) => triggerControllerHaptics(hc.inputSource, 0.9, 180));
+            showToast('NICE TAG! Caught a runner monke!');
+            updateScoreboardCanvas();
+          }
+        }
+      });
+
+      // If player was Lava and tagged all green monkeys, reset a fresh round!
+      if (gameState.playerIsLava && remainingRunners === 0 && aiMonkeys.length > 0) {
+        showToast('ALL MONKES TAGGED! Starting fresh round...');
+        spawnRound(false);
+      }
+    }
+
+    // =========================================================================
+    // 11. WEBXR SESSION MANAGER & UI HANDLERS
+    // =========================================================================
+    const launchOverlay = document.getElementById('launch-overlay');
+    const desktopHud = document.getElementById('desktop-hud');
+    const enterVrBtn = document.getElementById('enter-vr-btn');
+    const enterVrLabel = document.getElementById('enter-vr-label');
+    const desktopPlayBtn = document.getElementById('desktop-play-btn');
+    const xrStatusPill = document.getElementById('xr-status-pill');
+    const toastBanner = document.getElementById('toast-banner');
+
+    let xrSupported = false;
+    let toastTimeout = null;
+
+    function showToast(msg) {
+      toastBanner.textContent = msg;
+      toastBanner.style.opacity = '1';
+      clearTimeout(toastTimeout);
+      toastTimeout = setTimeout(() => {
+        toastBanner.style.opacity = '0';
+      }, 3200);
+    }
+
+    async function checkWebXRSupport() {
+      if ('xr' in navigator) {
+        try {
+          xrSupported = await navigator.xr.isSessionSupported('immersive-vr');
+        } catch (e) {
+          xrSupported = false;
+        }
+      }
+
+      if (xrSupported) {
+        xrStatusPill.innerHTML = `<span class="w-2.5 h-2.5 rounded-full bg-emerald-400"></span><span class="text-emerald-300">WebXR VR Headset Ready!</span>`;
+        enterVrLabel.textContent = 'ENTER VR';
+      } else {
+        xrStatusPill.innerHTML = `<span class="w-2.5 h-2.5 rounded-full bg-sky-400"></span><span class="text-sky-300">Desktop / Non-VR Browser</span>`;
+        enterVrLabel.textContent = 'ENTER VR (Requires Headset)';
+      }
+    }
+
+    async function startVRSession() {
+      sound.init();
+      if (!('xr' in navigator)) {
+        showToast('WebXR not found. Open this page in your Meta Quest Browser!');
+        return;
+      }
+      try {
+        const supported = await navigator.xr.isSessionSupported('immersive-vr');
+        if (!supported) {
+          showToast('No VR headset detected. Use "Play 2D / Desktop Test" or open in Quest Browser.');
+          return;
+        }
+        const session = await navigator.xr.requestSession('immersive-vr', {
+          optionalFeatures: ['local-floor', 'bounded-floor', 'hand-tracking']
+        });
+        renderer.xr.setSession(session);
+        launchOverlay.classList.add('hidden');
+        desktopHud.classList.add('hidden');
+
+        session.addEventListener('end', () => {
+          if (!desktopModeActive) {
+            launchOverlay.classList.remove('hidden');
+          } else {
+            desktopHud.classList.remove('hidden');
+          }
+        });
+      } catch (err) {
+        console.error('VR Session Error:', err);
+        showToast('Could not start VR session. Ensure HTTPS & headset permissions.');
+      }
+    }
+
+    enterVrBtn.addEventListener('click', startVRSession);
+    document.getElementById('hud-vr-btn').addEventListener('click', startVRSession);
+
+    desktopPlayBtn.addEventListener('click', () => {
+      sound.init();
+      desktopModeActive = true;
+      launchOverlay.classList.add('hidden');
+      desktopHud.classList.remove('hidden');
+      showToast('Drag mouse to look • Click / Space to Gorilla Leap!');
+    });
+
+    document.getElementById('hud-reset-btn').addEventListener('click', () => {
+      sound.init();
+      spawnRound(true);
+      showToast(`Difficulty: ${gameState.difficulties[gameState.difficultyIndex].name}`);
+    });
+
+    window.addEventListener('resize', () => {
+      if (!renderer.xr.isPresenting) {
+        camera.aspect = window.innerWidth / window.innerHeight;
+        camera.updateProjectionMatrix();
+        renderer.setSize(window.innerWidth, window.innerHeight);
+      }
+    });
+
+    // =========================================================================
+    // 12. MAIN 72Hz–90Hz VR ANIMATION LOOP
+    // =========================================================================
+    const clock = new THREE.Clock();
+    let boardUpdateAccum = 0;
+
+    function animate() {
+      const dt = Math.min(clock.getDelta(), 0.05);
+
+      if (gameState.buttonCooldown > 0) gameState.buttonCooldown -= dt;
+      if (gameState.tagImmunity > 0) gameState.tagImmunity -= dt;
+
+      if (!gameState.playerIsLava) {
+        gameState.survivalTime += dt;
+      }
+
+      updatePlayerPhysics(dt);
+      updateAIMonkeys(dt);
+
+      // Update in-world scoreboard & 2D HUD ~4 times per second for high Quest FPS
+      boardUpdateAccum += dt;
+      if (boardUpdateAccum >= 0.25) {
+        boardUpdateAccum = 0;
+        updateScoreboardCanvas();
+        const timerEl = document.getElementById('hud-timer');
+        const lavaEl = document.getElementById('hud-lava-count');
+        if (timerEl) timerEl.textContent = `${gameState.survivalTime.toFixed(1)}s`;
+        if (lavaEl) {
+          const activeLava = aiMonkeys.filter((m) => m.isLava).length + (gameState.playerIsLava ? 1 : 0);
+          lavaEl.textContent = `${activeLava}`;
+        }
+      }
+
+      renderer.render(scene, camera);
+    }
+
+    window.onload = () => {
+      checkWebXRSupport();
+      spawnRound(false);
+      renderer.setAnimationLoop(animate);
+    };
+  </script>
+</body>
+</html>
