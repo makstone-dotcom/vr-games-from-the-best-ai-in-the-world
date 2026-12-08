@@ -1,0 +1,793 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>G-Tag VR</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<style>
+  :root { --bg:#0b1020; --fg:#e8ecff; --accent:#ffb347; color-scheme: light dark; }
+  html,body { margin:0; height:100%; background:var(--bg); color:var(--fg); font-family:system-ui,sans-serif; overflow:hidden; }
+  canvas { display:block; }
+  #ui { position:fixed; left:0; right:0; bottom:0; padding:16px 16px calc(16px + env(safe-area-inset-bottom,0px)); text-align:center; }
+  #enter { font:700 18px system-ui; padding:14px 28px; border:0; border-radius:999px; background:var(--accent); color:#1b1000; cursor:pointer; }
+  #enter[disabled] { background:#444; color:#aaa; cursor:default; }
+  #msg { margin:8px auto 0; max-width:520px; font-size:13px; opacity:.8; line-height:1.4; }
+</style>
+</head>
+<body>
+<div id="ui"><button id="enter" disabled>Checking VR…</button> <input id='nm' maxlength='14' placeholder='Your name' style='padding:10px 14px;border-radius:999px;border:0;width:140px'><div style='margin-top:6px'><a href='https://www.youtube.com/watch?v=KkesJQQisnU' target='_blank' rel='noopener' style='color:var(--accent)'>▶ Watch the movement tutorial (video)</a></div><div style='margin-top:8px'><button id='mic' style='padding:8px 14px;border-radius:999px;border:0;margin:2px'>🎤 Enable voice chat</button><input id='ai' maxlength='120' placeholder='AI Builder: describe a structure…' style='padding:9px 14px;border-radius:999px;border:0;width:230px;margin:2px'><button id='aib' style='padding:8px 14px;border-radius:999px;border:0;margin:2px'>✨ AI Build</button><div id='ais' style='font-size:13px;opacity:.85;margin-top:4px'></div></div><div id="msg"></div></div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+/* =====================================================================
+   G-TAG VR  -  arm-locomotion tag game (WebXR + three.js r128, ONE file)
+   ---------------------------------------------------------------------
+   HOW IT PLAYS
+   - No thumbstick. Push your hands against the ground, trees, walls and
+     platforms to launch yourself. Swing arms to run, climb, and jump.
+   - Infection tag: one player starts "infected" (red). Infected players
+     tag others by touching them. Survive until the timer ends.
+   - Squeeze BOTH grips for 1 second to respawn at the center.
+
+   NOTES FOR AI EDITORS
+   - Keep everything in this single file, global THREE only, no imports.
+   - Tune feel in CONFIG (armScale = how far your virtual hands reach).
+   - World:  buildWorld()  -> use addBox(x, yBottom, z, w, h, d, color).
+             Every box is both a visible mesh AND a solid collider.
+   - Player: updatePlayer(dt)   (arm locomotion + body collision)
+   - Bots:   makeBot / botStep  (simple AI: infected chase, others flee)
+   - Rules:  stateStep(dt) / checkTags()  (round flow + infection)
+   - v2: VR MENU (drawMenu: play modes, mods, skills, online, help), MODS/SKILLS lists + applyTuning(),
+           name tags (makeLabel), multiplayer (netTick, uses the artifact 'room' capability).
+   - v3: SHOP + saved/shared builds (BASE_ITEMS, placeBuild), AI builder (2D page box -> SAVE.bp blueprints),
+           VOICE CHAT (voiceInit/ensurePc/onSig: WebRTC over the room 'sig' topic, 3D audio), smart walking bots (botStep).
+   - UI:     left-wrist HUD panel + center message panel (makePanel).
+   - Player rig `rig` contains the camera and controllers. Never rotate
+     or scale it; only move rig.position.
+   ===================================================================== */
+const CONFIG = {
+  armScale: 2.3,              // virtual hand reach multiplier (raise if you still can't reach the ground)
+  shoulder: { x: 0.20, y: -0.22 },
+  handRadius: 0.09,
+  headR: 0.20, torsoR: 0.30, torsoDrop: 0.55,   // body collision spheres
+  gravity: 8, jumpBoost: 1.15, maxSpeed: 10, drag: 0.15,
+  bots: 5, botSpeedInfected: 5.2, botSpeedFlee: 4.7, botJump: 7.5,
+  roundTime: 120, readyTime: 5, endTime: 6, stunTime: 1.6,
+  arena: 30, seed: 7,
+  colors: { sky: 0x9ad7ff, ground: 0x2f5d3a, trunk: 0x6b4a2f, leaves: 0x3f8f4a,
+            platform: 0x8a6fd1, wall: 0x59607a, safe: 0x4cc9f0, infected: 0xff4d4d, skin: 0xffc9a3 }
+};
+
+/* ---- v2 additions: save data, settings, mods, skills (edit lists below to add more) ---- */
+const TUTORIAL_URL = 'https://www.youtube.com/watch?v=KkesJQQisnU';   // change to your own tutorial video
+const SAVE = (() => { try { return JSON.parse(localStorage.getItem('gtag') || '{}'); } catch (e) { return {}; } })();
+SAVE.xp = SAVE.xp || 0; if (SAVE.coins == null) SAVE.coins = 60; SAVE.bp = SAVE.bp || []; SAVE.builds = SAVE.builds || []; SAVE.sk = Object.assign({ jump: 0, reach: 0, speed: 0, tag: 0 }, SAVE.sk);
+SAVE.name = SAVE.name || 'Monke' + (100 + Math.floor(Math.random() * 900));
+const persist = () => { try { localStorage.setItem('gtag', JSON.stringify(SAVE)); } catch (e) {} };
+const S = { mode: 'normal', diff: 1, online: true, mods: { rainbow: true }, botMul: 1 };   // mode: normal | tagger | hunted
+const BOT_NAMES = ['Banana Tag', 'Mango', 'Kiwi', 'Coco', 'Pip'];
+const NAMES = ['Banana Tag', 'Monke', 'Gorilla', 'Chimp', 'Lemur', 'Mandrill', 'Sloth', 'Capuchin'];
+const MODS = [['lowg', 'Low gravity'], ['jump', 'Super jump'], ['long', 'Long arms'], ['big', 'Big hands'],
+              ['fast', 'Speed boost'], ['botfast', 'Fast bots'], ['night', 'Night'], ['rainbow', 'Rainbow arms']];
+const SKILLS = [['jump', 'Spring Legs', '+8% launch power'], ['reach', 'Long Reach', '+0.15 arm reach'],
+                ['speed', 'Sprinter', '+1 top speed'], ['tag', 'Tag Radius', '+12% tag range']];
+const level = () => Math.floor(Math.sqrt(SAVE.xp / 60)) + 1;
+const points = () => level() - 1 - Object.values(SAVE.sk).reduce((a, b) => a + b, 0);
+function applyTuning() {                 // mods + skills -> live physics values
+  const m = S.mods, k = SAVE.sk;
+  CONFIG.armScale = 2.3 * (m.long ? 1.4 : 1) + k.reach * 0.15;
+  CONFIG.handRadius = m.big ? 0.2 : 0.09;
+  CONFIG.gravity = m.lowg ? 3.5 : 8;
+  CONFIG.jumpBoost = 1.15 * (m.jump ? 1.5 : 1) * (1 + k.jump * 0.08);
+  CONFIG.maxSpeed = 10 * (m.fast ? 1.6 : 1) + k.speed;
+  S.botMul = [0.75, 1, 1.25][S.diff] * (m.botfast ? 1.3 : 1);
+  const sky = m.night ? 0x0a0f24 : CONFIG.colors.sky;
+  scene.background.setHex(sky); scene.fog.color.setHex(sky);
+}
+const V = THREE.Vector3;
+const UP = new V(0, 1, 0);
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(CONFIG.colors.sky);
+scene.fog = new THREE.Fog(CONFIG.colors.sky, 25, 70);
+
+const camera = new THREE.PerspectiveCamera(70, innerWidth / innerHeight, 0.05, 150);
+const rig = new THREE.Group();
+rig.add(camera);
+scene.add(rig);
+
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.setSize(innerWidth, innerHeight);
+renderer.xr.enabled = true;
+renderer.xr.setReferenceSpaceType('local-floor');
+document.body.appendChild(renderer.domElement);
+
+/* ---------- collision world ---------- */
+const boxes = [];
+function addBox(x, y, z, w, h, d, color) {
+  const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), new THREE.MeshStandardMaterial({ color, roughness: 0.9 }));
+  m.position.set(x, y + h / 2, z);
+  scene.add(m);
+  const b = { min: new V(x - w / 2, y, z - d / 2), max: new V(x + w / 2, y + h, z + d / 2) }; boxes.push(b);
+  return { m, b };
+}
+// Sphere (center c, radius r) vs all boxes. Returns true if touching; `out` = push vector to resolve.
+function pushOut(c, r, out) {
+  out.set(0, 0, 0);
+  let hit = false;
+  for (let i = 0; i < boxes.length; i++) {
+    const b = boxes[i];
+    const cx = Math.max(b.min.x, Math.min(c.x, b.max.x));
+    const cy = Math.max(b.min.y, Math.min(c.y, b.max.y));
+    const cz = Math.max(b.min.z, Math.min(c.z, b.max.z));
+    const dx = c.x - cx, dy = c.y - cy, dz = c.z - cz;
+    const d2 = dx * dx + dy * dy + dz * dz;
+    if (d2 >= r * r) continue;
+    hit = true;
+    if (d2 > 1e-8) { const d = Math.sqrt(d2), k = (r - d) / d; out.x += dx * k; out.y += dy * k; out.z += dz * k; }
+    else { // center inside box: exit through nearest face
+      const lx = c.x - b.min.x, hx = b.max.x - c.x, ly = c.y - b.min.y, hy = b.max.y - c.y, lz = c.z - b.min.z, hz = b.max.z - c.z;
+      const ex = Math.min(lx, hx), ey = Math.min(ly, hy), ez = Math.min(lz, hz);
+      if (ex <= ey && ex <= ez) out.x += (lx < hx ? -(ex + r) : ex + r);
+      else if (ey <= ez) out.y += (ly < hy ? -(ey + r) : ey + r);
+      else out.z += (lz < hz ? -(ez + r) : ez + r);
+    }
+  }
+  return hit;
+}
+
+function rng(seed) { return () => { seed |= 0; seed = seed + 0x6D2B79F5 | 0; let t = Math.imul(seed ^ seed >>> 15, 1 | seed);
+  t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
+
+function buildWorld() {
+  const C = CONFIG.colors, A = CONFIG.arena, R = rng(CONFIG.seed);
+  scene.add(new THREE.HemisphereLight(0xffffff, 0x446655, 0.95));
+  const sun = new THREE.DirectionalLight(0xffffff, 0.8); sun.position.set(10, 20, 6); scene.add(sun);
+
+  addBox(0, -1, 0, A * 2 + 10, 1, A * 2 + 10, C.ground);                 // ground (top at y=0)
+  addBox(0, 0, -A - 1, A * 2 + 4, 14, 2, C.wall);                          // boundary walls
+  addBox(0, 0,  A + 1, A * 2 + 4, 14, 2, C.wall);
+  addBox(-A - 1, 0, 0, 2, 14, A * 2, C.wall);
+  addBox( A + 1, 0, 0, 2, 14, A * 2, C.wall);
+
+  for (let k = 0; k < 5; k++) addBox(14 + k * 3, 0, -8, 3, 1.2 * (k + 1), 3, C.platform);   // staircase tower
+
+  for (let n = 0, placed = 0; n < 200 && placed < 45; n++) {               // trees
+    const x = (R() * 2 - 1) * (A - 3), z = (R() * 2 - 1) * (A - 3);
+    if (Math.hypot(x, z) < 5 || (x > 10 && x < 31 && Math.abs(z + 8) < 5)) continue;
+    const h = 3 + R() * 4;
+    addBox(x, 0, z, 0.6, h, 0.6, C.trunk);
+    addBox(x, h, z, 3, 1.6, 3, C.leaves);
+    placed++;
+  }
+  for (let i = 0; i < 9; i++) addBox((R() * 2 - 1) * 22, 2.5 + R() * 3.5, (R() * 2 - 1) * 22, 3, 0.4, 3, C.platform); // floating platforms
+  for (let i = 0; i < 6; i++) addBox((R() * 2 - 1) * 20, 0, (R() * 2 - 1) * 20, 6, 2, 0.5, C.wall);                   // cover walls
+}
+
+/* ---------- player (arm locomotion) ---------- */
+const hands = [renderer.xr.getController(0), renderer.xr.getController(1)];
+hands.forEach(h => rig.add(h));
+const side = [-1, 1]; let leftIdx = 0;
+hands.forEach((h, i) => h.addEventListener('connected', e => {
+  const hd = e.data && e.data.handedness;
+  if (hd === 'left') { side[i] = -1; leftIdx = i; } else if (hd === 'right') side[i] = 1;
+}));
+
+const armMat = new THREE.MeshStandardMaterial({ color: CONFIG.colors.skin, roughness: 0.6 });
+const arms = [0, 1].map(() => {
+  const g = new THREE.CylinderGeometry(0.04, 0.03, 1, 12); g.translate(0, 0.5, 0);
+  const upper = new THREE.Mesh(g, armMat), hand = new THREE.Mesh(new THREE.SphereGeometry(0.09, 16, 12), armMat);
+  upper.visible = hand.visible = false; scene.add(upper, hand); return { upper, hand };
+});
+
+const P = { infected: false, stun: 0, infectedAt: 0, vel: new V(), hasPrev: false,
+  S: [new V(), new V()], L: [new V(), new V()], prevL: [new V(), new V()], hw: [new V(), new V()],
+  head: new V(), torso: new V() };
+const _push = new V(), _a = new V(), _b = new V(), _c = new V(), _n = new V(), _e = new THREE.Euler(0, 0, 0, 'YXZ');
+
+function respawn() { rig.position.set(0, 1, 0); P.vel.set(0, 0, 0); P.hasPrev = false; }
+
+function updatePlayer(dt) {
+  dt = Math.min(Math.max(dt, 0.001), 0.05);
+  const cp = camera.position, K = CONFIG;
+  _e.setFromQuaternion(camera.quaternion); const yaw = _e.y;
+  for (let i = 0; i < 2; i++) {          // virtual hand = shoulder + (real hand - shoulder) * armScale
+    const sx = side[i] * K.shoulder.x;
+    P.S[i].set(cp.x + Math.cos(yaw) * sx, cp.y + K.shoulder.y, cp.z - Math.sin(yaw) * sx);
+    P.L[i].copy(hands[i].position).sub(P.S[i]).multiplyScalar(K.armScale).add(P.S[i]);
+  }
+  let n = 0; const sum = _a.set(0, 0, 0); const touching = [false, false];
+  if (P.hasPrev) for (let i = 0; i < 2; i++) {
+    P.hw[i].copy(rig.position).add(P.L[i]);
+    if (pushOut(P.hw[i], K.handRadius, _push)) { touching[i] = true; sum.add(_b.subVectors(P.L[i], P.prevL[i])); n++; }
+  }
+  if (n) {                               // hands pinned to the world: move the body the opposite way
+    sum.divideScalar(n); rig.position.sub(sum);
+    for (let i = 0; i < 2; i++) if (touching[i]) { P.hw[i].copy(rig.position).add(P.L[i]); if (pushOut(P.hw[i], K.handRadius, _push)) rig.position.add(_push); }
+    _b.copy(sum).multiplyScalar(-1 / dt); if (_b.length() > K.maxSpeed) _b.setLength(K.maxSpeed);
+    P.vel.lerp(_b.multiplyScalar(K.jumpBoost), 0.5);
+  } else {                               // flying: gravity + momentum
+    P.vel.y -= K.gravity * dt; P.vel.multiplyScalar(Math.exp(-K.drag * dt)); rig.position.addScaledVector(P.vel, dt);
+  }
+  const body = (off, r) => {             // head & torso spheres collide with the world
+    _c.copy(rig.position).add(cp); _c.y -= off;
+    if (pushOut(_c, r, _push)) {
+      rig.position.add(_push); const l = _push.length();
+      if (l > 1e-5) { _n.copy(_push).divideScalar(l); const vn = P.vel.dot(_n); if (vn < 0) P.vel.addScaledVector(_n, -vn);
+        if (_n.y > 0.5) { const f = Math.exp(-6 * dt); P.vel.x *= f; P.vel.z *= f; } }
+    }
+  };
+  body(0, K.headR); body(K.torsoDrop, K.torsoR);
+  rig.position.x = Math.max(-K.arena + 0.5, Math.min(K.arena - 0.5, rig.position.x));
+  rig.position.z = Math.max(-K.arena + 0.5, Math.min(K.arena - 0.5, rig.position.z));
+  if (rig.position.y < -4) respawn();
+
+  for (let i = 0; i < 2; i++) { P.prevL[i].copy(P.L[i]); P.hw[i].copy(rig.position).add(P.L[i]); }
+  P.hasPrev = true;
+  P.head.copy(rig.position).add(cp); P.torso.copy(P.head); P.torso.y -= K.torsoDrop;
+  if (P.stun > 0) P.stun -= dt;
+}
+
+function drawArms(show) {
+  if (S.mods.rainbow && !P.infected) armMat.color.setHSL((performance.now() / 2000) % 1, 0.8, 0.6);
+  else armMat.color.setHex(P.infected ? CONFIG.colors.infected : CONFIG.colors.skin);
+  for (let i = 0; i < 2; i++) {
+    arms[i].upper.visible = arms[i].hand.visible = show;
+    if (!show) continue;
+    _a.copy(rig.position).add(P.S[i]); _b.subVectors(P.hw[i], _a);
+    const len = _b.length();
+    arms[i].upper.position.copy(_a); arms[i].upper.scale.set(1, Math.max(len, 0.01), 1);
+    arms[i].upper.quaternion.setFromUnitVectors(new V(0, 1, 0), _b.normalize());
+    arms[i].hand.position.copy(P.hw[i]);
+  }
+}
+
+/* ---------- bots ---------- */
+const bots = [];
+function makeBot(i) {
+  const g = new THREE.Group(), mat = new THREE.MeshStandardMaterial({ color: CONFIG.colors.safe, roughness: 0.7 });
+  const body = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.5, 0.3), mat); body.position.y = 0.45;
+  const head = new THREE.Mesh(new THREE.SphereGeometry(0.17, 14, 10), mat); head.position.y = 0.88;
+  const arm = x => { const gm = new THREE.BoxGeometry(0.11, 0.55, 0.11); gm.translate(0, -0.27, 0);
+    const a = new THREE.Mesh(gm, mat); a.position.set(x, 0.68, 0); g.add(a); return a; };
+  g.add(body, head); const aL = arm(-0.33), aR = arm(0.33);
+  const leg = x => { const gm = new THREE.BoxGeometry(0.12, 0.4, 0.12); gm.translate(0, -0.2, 0); const l = new THREE.Mesh(gm, mat); l.position.set(x, 0.4, 0); g.add(l); return l; };
+  const lL = leg(-0.12), lR = leg(0.12); scene.add(g);
+  const safe = i === 0 ? 0xffe135 : CONFIG.colors.safe, name = BOT_NAMES[i] || 'Bot';
+  mat.color.setHex(safe);
+  if (i === 0) {                         // Banana Tag: yellow body + banana on its head
+    const ban = new THREE.Mesh(new THREE.TorusGeometry(0.2, 0.045, 8, 18, Math.PI), new THREE.MeshStandardMaterial({ color: 0xffe135 }));
+    ban.scale.set(1.3, 0.6, 1); ban.position.y = 1.02; ban.rotation.z = -0.4; g.add(ban);
+  }
+  const lab = makeLabel(name, i === 0 ? '#ffe135' : '#ffffff'); lab.sprite.position.y = 1.4; g.add(lab.sprite);
+  return { g, mat, safe, name, lab, off: false, aL, aR, lL, lR, ph: 0, jt: 0, js: 1, wantUp: false, climb: false, pos: new V(), vel: new V(), infected: false, stun: 0, grounded: false, wander: new V(), wt: 0, phase: Math.random() * 6 };
+}
+const botC = (b, out) => out.copy(b.pos).setY(b.pos.y + 0.42);
+const colorize = b => { b.mat.color.setHex(b.infected ? CONFIG.colors.infected : b.safe); b.lab.set(b.name, b.infected ? '#ff6b6b' : (b.safe === 0xffe135 ? '#ffe135' : '#ffffff')); };
+
+function nearest(from, wantInfected, except, playerActive) {
+  let best = null, bd = 1e9, bv = null;
+  for (const b of bots) if (b !== except && b.infected === wantInfected) { const d = Math.hypot(b.pos.x - from.x, b.pos.z - from.z); if (d < bd) { bd = d; best = b.pos; bv = b.vel; } }
+  if (playerActive && P.infected === wantInfected) { const d = Math.hypot(P.torso.x - from.x, P.torso.z - from.z); if (d < bd) { bd = d; best = P.torso; bv = P.vel; } }
+  return best ? { pos: best, d: bd, vel: bv } : null;
+}
+
+const _des = new V();
+function botStep(b, dt, t, canMove, playerActive) {      // smart bots: lead the target, juke, hop, wall-climb, visible walk cycle
+  const K = CONFIG;
+  if (b.stun > 0) b.stun -= dt;
+  b.g.visible = !(b.stun > 0 && Math.floor(t * 10) % 2);
+  _des.set(0, 0, 0); b.wantUp = false; b.climb = false;
+  const act = canMove && b.stun <= 0;
+  if (act) {
+    if (b.infected) {                    // hunter: predict where the target will be, climb after high targets
+      const tg = nearest(b.pos, false, b, playerActive);
+      if (tg) {
+        const sp = K.botSpeedInfected * S.botMul, lead = Math.min(tg.d / sp, 1) * 0.9;
+        _des.set(tg.pos.x + tg.vel.x * lead - b.pos.x, 0, tg.pos.z + tg.vel.z * lead - b.pos.z).normalize().multiplyScalar(sp);
+        b.wantUp = tg.pos.y > b.pos.y + 0.8 && tg.d < 8;
+      }
+    } else {                             // runner: flee, zig-zag, hop, climb away, avoid walls
+      const tg = nearest(b.pos, true, b, playerActive);
+      if (tg && tg.d < 18) {
+        const sp = K.botSpeedFlee * S.botMul;
+        _des.set(b.pos.x - tg.pos.x, 0, b.pos.z - tg.pos.z).normalize();
+        b.jt -= dt; if (b.jt <= 0) { b.jt = 0.6 + Math.random() * 0.8; b.js = Math.random() < 0.5 ? -1 : 1; }
+        const dx = _des.x, dz = _des.z;
+        _des.set(dx - dz * 0.6 * b.js, 0, dz + dx * 0.6 * b.js).normalize().multiplyScalar(sp);
+        if (Math.hypot(b.pos.x, b.pos.z) > K.arena - 6) _des.addScaledVector(_n.set(-b.pos.x, 0, -b.pos.z).normalize(), sp * 1.3);
+        b.wantUp = tg.d < 9;
+        if (tg.d < 3 && b.grounded && Math.random() < dt * 2) { b.vel.y = K.botJump; b.grounded = false; }
+      } else {
+        b.wt -= dt;
+        if (b.wt <= 0) { b.wt = 1.5 + Math.random() * 2; const a = Math.random() * 6.28; b.wander.set(Math.cos(a) * 1.5, 0, Math.sin(a) * 1.5); }
+        if (Math.hypot(b.pos.x, b.pos.z) > K.arena - 6) b.wander.set(-b.pos.x, 0, -b.pos.z).normalize().multiplyScalar(1.5);
+        _des.copy(b.wander);
+      }
+    }
+  }
+  const k = Math.min(1, 8 * dt);
+  b.vel.x += (_des.x - b.vel.x) * k; b.vel.z += (_des.z - b.vel.z) * k;
+  b.vel.y -= K.gravity * dt; b.pos.addScaledVector(b.vel, dt);
+  b.pos.x = Math.max(-K.arena + 1, Math.min(K.arena - 1, b.pos.x)); b.pos.z = Math.max(-K.arena + 1, Math.min(K.arena - 1, b.pos.z));
+  botC(b, _c);
+  if (pushOut(_c, 0.42, _push)) {
+    b.pos.add(_push);
+    if (_push.y > 0.001) { b.grounded = true; if (b.vel.y < 0) b.vel.y = 0; }
+    if (Math.hypot(_push.x, _push.z) > 0.001 && act && _des.lengthSq() > 0.1) {
+      if (b.grounded) { b.vel.y = K.botJump; b.grounded = false; }
+      else if (b.wantUp) { b.vel.y = Math.max(b.vel.y, 3.6); b.climb = true; }   // monkey wall-climb
+    }
+  } else b.grounded = false;
+  b.g.position.copy(b.pos);
+  const sp = Math.hypot(b.vel.x, b.vel.z), amt = Math.min(sp / 3, 1);
+  if (sp > 0.3) b.g.rotation.y = Math.atan2(b.vel.x, b.vel.z);
+  b.ph += sp * dt * 1.6;                 // stride phase grows with speed, so legs match the pace
+  const sw = Math.sin(b.ph * 4) * amt * 0.9;
+  b.lL.rotation.x = -sw; b.lR.rotation.x = sw;
+  if (b.climb || !b.grounded && b.vel.y > 1) { b.aL.rotation.x = -2.5 + Math.sin(t * 12) * 0.4; b.aR.rotation.x = -2.5 - Math.sin(t * 12) * 0.4; }
+  else { b.aL.rotation.x = sw; b.aR.rotation.x = -sw; }
+}
+
+/* ---------- rules ---------- */
+let state = 'idle', timer = 0, endMsg = '';
+const infect = b => { b.infected = true; b.stun = CONFIG.stunTime; colorize(b); };
+function infectPlayer() { P.infected = true; P.stun = CONFIG.stunTime; P.infectedAt = CONFIG.roundTime - timer; }
+
+function checkTags() {
+  if (online) return checkTagsOnline();
+  const d = (p, q) => p.distanceTo(q);
+  for (const t of bots) {
+    if (!t.infected || t.stun > 0) continue;
+    botC(t, _a);
+    for (const b of bots) if (!b.infected && d(_a, botC(b, _b)) < 0.85) infect(b);
+    if (!P.infected && (d(_a, P.torso) < 0.75 || d(_a, P.head) < 0.7 || d(_a, P.hw[0]) < 0.5 || d(_a, P.hw[1]) < 0.5)) { infectPlayer(); say(t.name + ' got you!', t.safe === 0xffe135 ? 1.8 : 1.1); }
+  }
+  if (P.infected && P.stun <= 0) for (const b of bots) {
+    if (b.infected) continue; botC(b, _a);
+    const r = 1 + SAVE.sk.tag * 0.12;
+    if (d(_a, P.hw[0]) < 0.6 * r || d(_a, P.hw[1]) < 0.6 * r || d(_a, P.torso) < 0.85 * r || d(_a, P.head) < 0.8 * r) { infect(b); P.tags++; say(b.name + ': you got me!', b.safe === 0xffe135 ? 1.8 : 1.3); }
+  }
+}
+
+function beginRound(amIt, botIt) {       // shared by solo and online rounds
+  state = 'ready'; timer = CONFIG.readyTime; P.infected = !!amIt; P.stun = 0; P.infectedAt = 0; P.tags = 0; P.awarded = 0; P.gain = 0; respawn();
+  bots.forEach((b, i) => { const a = i / bots.length * Math.PI * 2; b.pos.set(Math.cos(a) * 13, 0.5, Math.sin(a) * 13);
+    b.vel.set(0, 0, 0); b.infected = (i === botIt); b.stun = 0; colorize(b); });
+}
+function startRound() {                  // solo mode picks the tagger by S.mode
+  const n = bots.length;
+  const pick = S.mode === 'tagger' ? n : S.mode === 'hunted' ? Math.floor(Math.random() * n) : Math.floor(Math.random() * (n + 1));
+  beginRound(pick === n, pick < n ? pick : -1);
+}
+
+function stateStep(dt) {
+  timer -= dt;
+  if (state === 'ready' && timer <= 0) { state = 'play'; timer = CONFIG.roundTime; }
+  else if (state === 'play') {
+    checkTags();
+    const all = allInfected();
+    if (all) { state = 'end'; timer = CONFIG.endTime; endMsg = P.infectedAt > 0 ? 'EVERYONE INFECTED' : 'YOU TAGGED EVERYONE!'; }
+    else if (timer <= 0) { state = 'end'; timer = CONFIG.endTime; endMsg = P.infected ? 'TIME UP' : 'YOU SURVIVED!'; }
+  } else if (state === 'end' && timer <= 0) toLobby();
+}
+
+/* ---------- UI panels (canvas textures) ---------- */
+function makePanel(pw, ph, cw, ch) {
+  const c = document.createElement('canvas'); c.width = cw; c.height = ch;
+  const x = c.getContext('2d'), tex = new THREE.CanvasTexture(c);
+  const mesh = new THREE.Mesh(new THREE.PlaneGeometry(pw, ph), new THREE.MeshBasicMaterial({ map: tex, transparent: true, depthTest: false }));
+  mesh.renderOrder = 999; let last = '';
+  return { mesh, set(lines, bg, fs) {
+    const key = bg + fs + lines.join('|'); if (key === last) return; last = key;
+    x.clearRect(0, 0, cw, ch); x.fillStyle = bg; x.fillRect(0, 0, cw, ch);
+    x.fillStyle = '#fff'; x.textAlign = 'center'; x.textBaseline = 'middle'; x.font = 'bold ' + fs + 'px sans-serif';
+    lines.forEach((l, i) => x.fillText(l, cw / 2, ch * (i + 1) / (lines.length + 1))); tex.needsUpdate = true; } };
+}
+const hud = makePanel(0.2, 0.15, 256, 192), hudHolder = new THREE.Group();
+hud.mesh.rotation.x = -Math.PI / 2; hud.mesh.position.set(0, 0.09, 0.05); hudHolder.add(hud.mesh); scene.add(hudHolder);
+const msgPanel = makePanel(1.2, 0.6, 640, 320); msgPanel.mesh.position.set(0, 0.05, -1.5); camera.add(msgPanel.mesh);
+
+function updateUI(vr) {
+  hudHolder.visible = vr; msgPanel.mesh.visible = vr && (state === 'ready' || state === 'end');
+  if (!vr) return;
+  const inf = bots.filter(b => b.infected).length + (P.infected ? 1 : 0);
+  hudHolder.position.copy(rig.position).add(hands[leftIdx].position); hudHolder.quaternion.copy(hands[leftIdx].quaternion);
+  hud.set(['G-TAG', state === 'play' ? Math.ceil(timer) + 's' : state.toUpperCase(), 'Infected ' + inf + '/' + (bots.length + 1), P.infected ? 'YOU: IT!' : 'YOU: SAFE'],
+          P.infected ? 'rgba(160,20,20,.85)' : 'rgba(10,20,40,.85)', 30);
+  if (state === 'ready') msgPanel.set([P.infected ? 'YOU ARE IT!' : 'RUN!', P.infected ? 'Tag everyone' : "Don't get tagged", 'Starts in ' + Math.ceil(timer)], 'rgba(10,20,40,.8)', 46);
+  else if (state === 'end') msgPanel.set([endMsg, P.infectedAt > 0 ? 'You were tagged at ' + Math.round(P.infectedAt) + 's' : '', '+' + (P.gain || 0) + ' XP' + (P.lvlUp ? '  LEVEL UP!' : '')], 'rgba(10,20,40,.8)', 46);
+}
+
+/* ---------- input ---------- */
+let holdReset = 0;
+function readInput(dt) {
+  const s = renderer.xr.getSession && renderer.xr.getSession(); if (!s) return;
+  let squeezes = 0;
+  for (const src of s.inputSources) {
+    const bs = src.gamepad && src.gamepad.buttons; if (!bs) continue;
+    if (bs[1] && bs[1].pressed) squeezes++;
+    if (src.handedness === 'left' && bs[4] && bs[4].pressed && !online && state !== 'menu' && state !== 'idle') toLobby();   // X = menu
+  }
+  holdReset = squeezes >= 2 ? holdReset + dt : 0;
+  if (holdReset > 1) { respawn(); holdReset = 0; }
+}
+
+/* ---------- labels, XP, lobby ---------- */
+function makeLabel(text, col) {          // floating name tag sprite
+  const c = document.createElement('canvas'); c.width = 256; c.height = 64; const x = c.getContext('2d'), tex = new THREE.CanvasTexture(c);
+  const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, transparent: true })); sprite.scale.set(0.9, 0.225, 1); let last = '';
+  const set = (t, cl) => { const key = t + cl; if (key === last) return; last = key; x.clearRect(0, 0, 256, 64);
+    x.font = 'bold 34px sans-serif'; x.textAlign = 'center'; x.textBaseline = 'middle'; x.lineWidth = 6; x.strokeStyle = 'rgba(0,0,0,.8)';
+    x.strokeText(t, 128, 32); x.fillStyle = cl || '#fff'; x.fillText(t, 128, 32); tex.needsUpdate = true; };
+  set(text, col); return { sprite, set };
+}
+function award() {                       // XP: half a point per second survived + win bonus + 20 per tag
+  const t = P.infected ? P.infectedAt : CONFIG.roundTime, before = level();
+  P.gain = Math.round(t / 2 + (P.infected ? 0 : 50) + P.tags * 20); SAVE.xp += P.gain; SAVE.coins += P.gain; persist(); P.lvlUp = level() > before; menuDirty = true;
+}
+function toLobby() {
+  state = 'menu'; P.infected = false; bots.forEach(b => { b.infected = false; b.stun = 0; colorize(b); }); respawn(); menuDirty = true;
+}
+function allInfected() { return P.infected && (online ? net.others.every(o => o.presence.i) : bots.every(b => b.infected)); }
+function checkTagsOnline() {             // each player detects their OWN tag from infected avatars
+  if (P.infected) return;
+  for (const o of net.others) {
+    const a = avatars.get(o.peer); if (!a || !o.presence.i) continue;
+    if (a.body.position.distanceTo(P.torso) < 0.75 || a.hands.some(h => h.position.distanceTo(P.torso) < 0.55 || h.position.distanceTo(P.head) < 0.5)) { infectPlayer(); return; }
+  }
+}
+
+/* ---------- VR menu (point a controller at it, pull trigger) ---------- */
+const MW = 1024, MH = 640, mc = document.createElement('canvas'); mc.width = MW; mc.height = MH;
+const mx = mc.getContext('2d'), mtex = new THREE.CanvasTexture(mc);
+const menuMesh = new THREE.Mesh(new THREE.PlaneGeometry(2.4, 1.5), new THREE.MeshBasicMaterial({ map: mtex }));
+menuMesh.position.set(0, 1.5, -3.5); menuMesh.visible = false; scene.add(menuMesh);
+let tab = 'play', menuDirty = true, hover = -1; const btns = [];
+function mbtn(x, y, w, h, label, on, fn) {
+  btns.push({ x, y, w, h, fn }); const i = btns.length - 1;
+  mx.fillStyle = on ? '#ff9f1c' : hover === i ? '#4a5a8a' : '#2a3358'; mx.fillRect(x, y, w, h);
+  mx.fillStyle = on ? '#1b1000' : '#fff'; mx.font = 'bold 28px sans-serif'; mx.textAlign = 'center'; mx.textBaseline = 'middle'; mx.fillText(label, x + w / 2, y + h / 2);
+}
+function txt(s, x, y, size, align, col) { mx.fillStyle = col || '#cfd6ff'; mx.font = size + 'px sans-serif'; mx.textAlign = align || 'left'; mx.textBaseline = 'middle'; mx.fillText(s, x, y); }
+function drawMenu() {
+  btns.length = 0; mx.fillStyle = '#0d1430'; mx.fillRect(0, 0, MW, MH);
+  txt('G-TAG', 40, 45, 44, 'left', '#ff9f1c'); txt('Lv ' + level() + '   XP ' + SAVE.xp + '   Pts ' + points() + '   Coins ' + SAVE.coins, MW - 40, 45, 28, 'right');
+  [['play', 'PLAY'], ['mods', 'MODS'], ['skills', 'SKILLS'], ['shop', 'SHOP'], ['online', 'ONLINE'], ['help', 'HELP']].forEach((t, i) => mbtn(30 + i * 165, 85, 155, 60, t[1], tab === t[0], () => { tab = t[0]; }));
+  if (tab === 'play') {
+    [['normal', 'NORMAL (random tagger)'], ['tagger', 'I AM THE TAGGER'], ['hunted', 'BOTS TAG ME']].forEach((m, i) => mbtn(30, 175 + i * 80, 560, 65, m[1], S.mode === m[0], () => { S.mode = m[0]; }));
+    mbtn(620, 175, 370, 65, 'BOTS: ' + ['EASY', 'NORMAL', 'HARD'][S.diff], false, () => { S.diff = (S.diff + 1) % 3; applyTuning(); });
+    mbtn(620, 255, 370, 65, 'ROUND: ' + CONFIG.roundTime + 's', false, () => { CONFIG.roundTime = CONFIG.roundTime === 60 ? 120 : CONFIG.roundTime === 120 ? 180 : 60; });
+    if (online) txt('Online room: the host starts rounds automatically.', 30, 480, 30);
+    else mbtn(30, 430, 960, 110, 'START GAME', true, () => startRound());
+  } else if (tab === 'mods') {
+    MODS.forEach((m, i) => mbtn(30 + (i % 2) * 490, 175 + Math.floor(i / 2) * 85, 470, 70, (S.mods[m[0]] ? 'ON   ' : 'OFF  ') + m[1], !!S.mods[m[0]], () => { S.mods[m[0]] = !S.mods[m[0]]; applyTuning(); }));
+  } else if (tab === 'skills') {
+    SKILLS.forEach((s, i) => { const y = 170 + i * 92, r = SAVE.sk[s[0]];
+      txt(s[1] + '   ' + '●'.repeat(r) + '○'.repeat(5 - r), 40, y + 28, 34); txt(s[2], 40, y + 62, 22, 'left', '#8f9bd0');
+      mbtn(820, y + 5, 170, 65, '+', false, () => { if (points() > 0 && SAVE.sk[s[0]] < 5) { SAVE.sk[s[0]]++; persist(); applyTuning(); } }); });
+    mbtn(30, 555, 300, 55, 'RESET SKILLS', false, () => { Object.keys(SAVE.sk).forEach(k => SAVE.sk[k] = 0); persist(); applyTuning(); });
+    txt('1 point per level. Earn XP: survive, tag, win.', 360, 582, 24);
+  } else if (tab === 'online') {
+    mbtn(30, 175, 470, 70, 'ONLINE: ' + (S.online ? 'ON' : 'OFF'), S.online, () => { S.online = !S.online; });
+    mbtn(520, 175, 470, 70, 'NAME: ' + SAVE.name, false, () => { SAVE.name = NAMES[(NAMES.indexOf(SAVE.name) + 1) % NAMES.length]; persist(); });
+    mbtn(30, 260, 470, 60, 'MIC: ' + (!voice.mic ? 'BLOCKED / OFF' : voice.on ? 'ON' : 'MUTED'), !!voice.mic && voice.on, () => { voice.on = !voice.on; applyMic(); });
+    txt(room ? 'Connected. Players here: ' + (net.others.length + 1) : 'Online needs this page opened while signed in to claude.ai.', 30, 350, 28);
+    net.others.slice(0, 5).forEach((o, i) => txt('• ' + String(o.presence.n).slice(0, 14) + (o.presence.i ? '  (IT)' : '') + ((voice.pcs.get(o.peer) || {}).talking ? '  talking' : ''), 50, 395 + i * 36, 28));
+    txt('Share this page with friends: when 2+ are in VR, bots are replaced by them.', 30, 610, 22, 'left', '#8f9bd0');
+  } else if (tab === 'shop') {
+    txt('Coins: ' + SAVE.coins + '    Parts built: ' + builtCount() + '/60', 30, 172, 30, 'left', '#ffd166');
+    shopItems().forEach((it, i) => mbtn(30 + (i % 2) * 490, 200 + Math.floor(i / 2) * 76, 470, 64, it.name + '  (' + it.cost + 'c)', placing === it, () => { placing = placing === it ? null : it; makeGhost(); }));
+    mbtn(30, 548, 300, 55, 'UNDO LAST', false, undoBuild); mbtn(350, 548, 300, 55, 'CLEAR ALL', false, clearBuilds);
+    txt(shopMsg || (placing ? 'Aim at the ground, pull trigger to place.' : 'Pick an item, aim at the ground, pull trigger.'), 680, 575, 22, 'left', '#8f9bd0');
+  } else {
+    ['Move: push your hands against the ground, trees, walls and platforms.', 'Swing your arms like running. Launch off walls to jump.',
+     'Red players are IT. Touch someone to infect them.', 'Squeeze both grips for 1s to respawn. Left X opens this menu.',
+     'Trigger = click. Video tutorial link is on the page outside VR:', TUTORIAL_URL].forEach((l, i) => txt(l, 40, 190 + i * 62, 29));
+  }
+  mtex.needsUpdate = true;
+}
+const ray = new THREE.Raycaster();
+const laser = hands.map(h => { const l = new THREE.Line(new THREE.BufferGeometry().setFromPoints([new V(0, 0, 0), new V(0, 0, -4)]), new THREE.LineBasicMaterial({ color: 0xffffff })); l.visible = false; h.add(l); return l; });
+function menuHit(i) {
+  hands[i].updateMatrixWorld(true);
+  _a.setFromMatrixPosition(hands[i].matrixWorld); _b.set(0, 0, -1).transformDirection(hands[i].matrixWorld);
+  ray.set(_a, _b); const h = ray.intersectObject(menuMesh)[0]; if (!h) return -1;
+  const x = h.uv.x * MW, y = (1 - h.uv.y) * MH;
+  return btns.findIndex(b => x >= b.x && x <= b.x + b.w && y >= b.y && y <= b.y + b.h);
+}
+hands.forEach((h, i) => h.addEventListener('selectstart', () => { if (state !== 'menu') return; const k = menuHit(i); if (k >= 0) { btns[k].fn(); menuDirty = true; } else if (placing) placeBuild(i); }));
+function updateMenu(vr) {
+  const show = vr && state === 'menu'; menuMesh.visible = show; laser.forEach(l => l.visible = show);
+  ghostTick(show);
+  if (!show) return;
+  let k = -1; for (let i = 0; i < 2 && k < 0; i++) k = menuHit(i);
+  if (k !== hover) { hover = k; menuDirty = true; }
+  if (menuDirty) { drawMenu(); menuDirty = false; }
+}
+
+/* ---------- multiplayer: artifact "room" capability (live presence between signed-in viewers) ----------
+   Each VR player publishes {n:name, p:[head x,y,z,yaw], l:[left hand], r:[right hand], i:infected}.
+   The lowest peer id is the HOST: it runs the round clock and publishes rd:{id,it,s,e,m}. Everyone else follows it.
+   Each player detects their own tag from infected avatars. Bots are hidden while others are online. */
+let room = null, online = false, sendT = 0, clearedPresence = true;
+const net = { others: [], host: false, key: '', t: 0, e: 0, it: null, lastId: null, bSend: true, myPeer: null, sigOn: false }, avatars = new Map();
+let rid = 0;
+(async () => { try { if (window.claude && claude.use) room = await claude.use('room'); } catch (e) { room = null; } })();
+
+function makeAvatar() {
+  const mat = new THREE.MeshStandardMaterial({ color: CONFIG.colors.safe, roughness: 0.7 });
+  const head = new THREE.Mesh(new THREE.SphereGeometry(0.17, 14, 10), mat), body = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.5, 0.3), mat);
+  const hs = [0, 1].map(() => new THREE.Mesh(new THREE.SphereGeometry(0.09, 12, 8), mat));
+  const gm = new THREE.CylinderGeometry(0.035, 0.03, 1, 8); gm.translate(0, 0.5, 0);
+  const up = [0, 1].map(() => new THREE.Mesh(gm, mat)), lab = makeLabel('Player');
+  const parts = [head, body, ...hs, ...up, lab.sprite]; parts.forEach(m => scene.add(m));
+  return { mat, head, body, hands: hs, up, lab, parts, yaw: 0 };
+}
+const okv = v => Array.isArray(v) && v.length >= 3 && v.every(n => isFinite(n));
+function updateAvatar(a, p) {            // presence data is untrusted: validate before use
+  if (!okv(p.p)) return;
+  _a.set(p.p[0], p.p[1], p.p[2]); a.head.position.lerp(_a, 0.4); a.yaw = isFinite(p.p[3]) ? +p.p[3] : 0;
+  a.body.position.copy(a.head.position); a.body.position.y -= 0.4; a.body.rotation.y = a.yaw;
+  a.lab.sprite.position.copy(a.head.position); a.lab.sprite.position.y += 0.45;
+  if (p.rb && !p.i) a.mat.color.setHSL((performance.now() / 2000) % 1, 0.8, 0.6); else a.mat.color.setHex(p.i ? CONFIG.colors.infected : CONFIG.colors.safe);
+  a.lab.set((a.talking ? '🔊 ' : '') + String(p.n).slice(0, 14), p.i ? '#ff6b6b' : '#ffffff');
+  [p.l, p.r].forEach((h, i) => {
+    if (!okv(h)) return; a.hands[i].position.lerp(_b.set(h[0], h[1], h[2]), 0.4);
+    const sx = (i === 0 ? -1 : 1) * 0.2; _c.set(a.head.position.x + Math.cos(a.yaw) * sx, a.head.position.y - 0.22, a.head.position.z - Math.sin(a.yaw) * sx);
+    _n.subVectors(a.hands[i].position, _c); const len = _n.length();
+    a.up[i].position.copy(_c); a.up[i].scale.set(1, Math.max(len, 0.01), 1); a.up[i].quaternion.setFromUnitVectors(UP, _n.normalize());
+  });
+}
+function netTick(dt) {
+  const vr = renderer.xr.isPresenting;
+  if (!room) { online = false; return; }
+  const ps = room.peers(), me = ps.find(p => p.isMe && p.sameTab), myPeer = me ? me.peer : 'me';
+  net.myPeer = myPeer; if (me && !net.sigOn) { net.sigOn = true; room.on('sig', onSig, () => {}); }
+  net.others = ps.filter(p => !p.isMe && p.kind === 'viewer' && p.presence && p.presence.n && p.presence.p);
+  const seen = new Set();
+  for (const o of net.others) {
+    seen.add(o.peer); let a = avatars.get(o.peer); if (!a) { a = makeAvatar(); avatars.set(o.peer, a); }
+    if (voice.ctx && myPeer < o.peer) ensurePc(o.peer, true);           // lower id starts the voice call
+    a.talking = !!((voice.pcs.get(o.peer) || {}).talking);
+    updateAvatar(a, o.presence); if (o.presence.b) syncRemoteBuilds(o.peer, o.presence.b);
+  }
+  for (const [k, a] of avatars) if (!seen.has(k)) { a.parts.forEach(m => scene.remove(m)); avatars.delete(k); dropVoice(k); const rb = remoteBuilds.get(k); if (rb) { removeGroup(rb); remoteBuilds.delete(k); } }
+  online = vr && S.online && net.others.length > 0;
+  if (vr && S.online) {                  // publish my state ~12x/sec
+    sendT -= dt;
+    if (sendT <= 0) {
+      sendT = 0.08; clearedPresence = false;
+      const q = v => [Math.round(v.x * 100) / 100, Math.round(v.y * 100) / 100, Math.round(v.z * 100) / 100];
+      _e.setFromQuaternion(camera.quaternion);
+      const pt = { n: SAVE.name, p: q(P.head).concat(Math.round(_e.y * 100) / 100), l: q(P.hw[0]), r: q(P.hw[1]), i: P.infected ? 1 : 0, rb: S.mods.rainbow ? 1 : 0 };
+      if (net.bSend) { pt.b = encodeBuilds(); net.bSend = false; }
+      room.presence(pt).catch(() => {});
+    }
+  } else if (!clearedPresence) { clearedPresence = true; net.bSend = true; room.presence({ n: null, p: null, rd: null, b: null }).catch(() => {}); }
+  if (!online) return;
+  const all = [{ peer: myPeer }].concat(net.others.map(o => ({ peer: o.peer }))), hostPeer = all.map(a => a.peer).sort()[0];
+  net.host = hostPeer === myPeer;
+  if (net.host) {                        // host: starts rounds, runs the clock, broadcasts it
+    if (state === 'menu') { rid++; net.it = all[Math.floor(Math.random() * all.length)].peer; beginRound(net.it === myPeer, -1); }
+    stateStep(dt);
+    const key = state + rid;
+    if (key !== net.key || Date.now() - net.t > 1500) {
+      if (key !== net.key) net.e = Math.round(Date.now() + timer * 1000);
+      net.key = key; net.t = Date.now();
+      room.presence({ rd: { id: rid + '-' + myPeer, it: net.it, s: state, e: net.e, m: endMsg } }).catch(() => {});
+    }
+  } else {                               // follower: copy the host's round
+    const hp = ps.find(p => p.peer === hostPeer), rd = hp && hp.presence && hp.presence.rd;
+    if (!rd || typeof rd.s !== 'string') return;
+    if (rd.id !== net.lastId) { net.lastId = rd.id; beginRound(rd.it === myPeer, -1); }
+    state = rd.s; timer = (rd.e - Date.now()) / 1000; endMsg = String(rd.m || '');
+  }
+}
+
+/* ---------- shop & builds (coins buy parts; builds are saved and shared online) ---------- */
+const BASE_ITEMS = [
+  { name: 'Sky platform', cost: 15, parts: [[0, 2.5, 0, 3, 0.4, 3, 0x8a6fd1]] },
+  { name: 'Tall wall', cost: 15, parts: [[0, 0, 0, 6, 3, 0.5, 0x59607a]] },
+  { name: 'Pillar', cost: 10, parts: [[0, 0, 0, 0.8, 5, 0.8, 0xffb347]] },
+  { name: 'Stairs', cost: 30, parts: [[0, 0, 0, 2, 0.8, 2, 0x4cc9f0], [0, 0, 2, 2, 1.6, 2, 0x4cc9f0], [0, 0, 4, 2, 2.4, 2, 0x4cc9f0], [0, 0, 6, 2, 3.2, 2, 0x4cc9f0]] }
+];
+const shopItems = () => BASE_ITEMS.concat((SAVE.bp || []).slice(0, 4).map(b => ({ name: 'AI: ' + b.name, cost: b.cost, parts: b.parts })));
+const builds = [], remoteBuilds = new Map(); let placing = null, ghost = null, shopMsg = '';
+const builtCount = () => builds.reduce((n, g) => n + g.parts.length, 0);
+function addGroup(parts, cost) { builds.push({ parts, cost: cost || 0, refs: parts.map(p => addBox(p[0], p[1], p[2], p[3], p[4], p[5], p[6])) }); net.bSend = true; }
+function removeGroup(g) { g.refs.forEach(r => { scene.remove(r.m); const k = boxes.indexOf(r.b); if (k >= 0) boxes.splice(k, 1); }); }
+function saveBuilds() { SAVE.builds = builds.map(g => ({ p: g.parts, c: g.cost })); persist(); net.bSend = true; }
+function undoBuild() { const g = builds.pop(); if (!g) return; removeGroup(g); SAVE.coins += g.cost; saveBuilds(); shopMsg = 'Removed (refunded)'; }
+function clearBuilds() { while (builds.length) removeGroup(builds.pop()); saveBuilds(); shopMsg = 'Cleared'; }
+function makeGhost() {
+  if (ghost) { scene.remove(ghost); ghost = null; } if (!placing) return; ghost = new THREE.Group();
+  placing.parts.forEach(p => { const m = new THREE.Mesh(new THREE.BoxGeometry(p[3], p[4], p[5]), new THREE.MeshBasicMaterial({ color: 0x66ffcc, transparent: true, opacity: 0.45 })); m.position.set(p[0], p[1] + p[4] / 2, p[2]); ghost.add(m); });
+  scene.add(ghost);
+}
+function aimGround(i) {                  // where controller i points on the ground (returns shared _c)
+  hands[i].updateMatrixWorld(true); _a.setFromMatrixPosition(hands[i].matrixWorld); _b.set(0, 0, -1).transformDirection(hands[i].matrixWorld);
+  if (_b.y > -0.02) return null; const t = -_a.y / _b.y; if (t < 0 || t > 40) return null; return _c.copy(_a).addScaledVector(_b, t);
+}
+function ghostTick(show) {
+  if (!ghost) return; ghost.visible = show && !!placing; if (!ghost.visible) return;
+  for (let i = 0; i < 2; i++) if (menuHit(i) < 0) { const pt = aimGround(i); if (pt) { ghost.position.set(pt.x, 0, pt.z); return; } }
+  ghost.visible = false;
+}
+function placeBuild(i) {
+  const it = placing, pt = it && aimGround(i); if (!pt) return;
+  if (SAVE.coins < it.cost) { shopMsg = 'Not enough coins'; menuDirty = true; return; }
+  if (builtCount() + it.parts.length > 60) { shopMsg = 'Build limit: 60 parts'; menuDirty = true; return; }
+  const A = CONFIG.arena - 1, r1 = v => Math.round(v * 10) / 10;
+  const parts = it.parts.map(p => [r1(Math.max(-A, Math.min(A, pt.x + p[0]))), r1(p[1]), r1(Math.max(-A, Math.min(A, pt.z + p[2]))), p[3], p[4], p[5], p[6]]);
+  SAVE.coins -= it.cost; addGroup(parts, it.cost); saveBuilds(); shopMsg = 'Placed ' + it.name; menuDirty = true;
+}
+SAVE.builds.forEach(g => { try { if (g && Array.isArray(g.p)) addGroup(g.p, g.c); } catch (e) {} });
+const encodeBuilds = () => builds.flatMap(g => g.parts.map(p => p.slice(0, 6).map(v => Math.round(v * 10)).concat(p[6])));
+function decodeBuilds(a) {               // other players' builds are untrusted: validate everything
+  if (!Array.isArray(a) || a.length > 60) return null; const out = [], A = CONFIG.arena;
+  for (const e of a) {
+    if (!Array.isArray(e) || e.length < 7 || !e.every(n => isFinite(n))) return null;
+    const [x, y, z, w, h, d] = e.slice(0, 6).map(n => n / 10);
+    if (Math.abs(x) > A || Math.abs(z) > A || y < 0 || y > 12 || w < 0.2 || h < 0.2 || d < 0.2 || w > 8 || h > 8 || d > 8) return null;
+    out.push([x, y, z, w, h, d, e[6] & 0xffffff]);
+  }
+  return out;
+}
+function syncRemoteBuilds(peer, src) {
+  const old = remoteBuilds.get(peer); if (old && old.src === src) return;
+  if (old) removeGroup(old);
+  const parts = decodeBuilds(src); if (!parts) { remoteBuilds.delete(peer); return; }
+  remoteBuilds.set(peer, { src, refs: parts.map(p => addBox(p[0], p[1], p[2], p[3], p[4], p[5], p[6])) });
+}
+
+/* ---------- AI builder (2D page, before entering VR): Claude designs a blueprint that shows up in the SHOP ---------- */
+function cleanBp(r) {
+  if (!r || !Array.isArray(r.parts)) return null;
+  const n = (v, a, b, d) => Math.max(a, Math.min(b, isFinite(v) ? +v : d)), q = v => Math.round(v * 10) / 10;
+  const parts = r.parts.slice(0, 12).map(p => [q(n(p.x, -6, 6, 0)), q(n(p.y, 0, 8, 0)), q(n(p.z, -6, 6, 0)), q(n(p.w, 0.3, 8, 1)), q(n(p.h, 0.3, 8, 1)), q(n(p.d, 0.3, 8, 1)), /^#[0-9a-f]{6}$/i.test(p.c) ? parseInt(p.c.slice(1), 16) : 0x8a6fd1]);
+  return parts.length ? { name: String(r.name || 'AI build').slice(0, 16), parts, cost: 10 + parts.length * 3 } : null;
+}
+document.getElementById('aib').onclick = async () => {
+  const q = document.getElementById('ai').value.trim().slice(0, 120), out = document.getElementById('ais'); if (!q) return;
+  out.textContent = 'AI is building…';
+  try {
+    const sample = window.claude && claude.use ? await claude.use('sample') : null;
+    if (!sample) { out.textContent = 'AI builder is not available in this view.'; return; }
+    const r = await sample.json('You design small climbable structures for a VR monkey-tag game. Reply with ONLY JSON: {"name":"short name","parts":[{"x":0,"y":0,"z":0,"w":2,"h":1,"d":2,"c":"#ff8800"}]}. Units are meters. x and z are offsets from the center (-6 to 6), y is the bottom height (0 to 8), w/h/d are sizes (0.3 to 8). Use 3 to 12 boxes, fun to climb and jump between, bright colors. Idea: ' + q);
+    const bp = cleanBp(r); if (!bp) { out.textContent = 'The AI gave a bad design, try again.'; return; }
+    SAVE.bp = [bp].concat(SAVE.bp || []).slice(0, 6); persist(); menuDirty = true;
+    out.textContent = 'Built "' + bp.name + '" (' + bp.parts.length + ' parts, ' + bp.cost + ' coins). Find it in SHOP in VR.';
+  } catch (e) { out.textContent = 'AI builder failed or was declined.'; }
+};
+
+/* ---------- voice chat: WebRTC audio, signaled over the room, 3D positioned on each avatar ---------- */
+const voice = { ctx: null, mic: null, on: true, pcs: new Map(), buf: new Uint8Array(256) };
+function applyMic() { if (voice.mic) voice.mic.getAudioTracks().forEach(t => t.enabled = voice.on); menuDirty = true; }
+async function voiceInit() {
+  const bt = document.getElementById('mic');
+  try { voice.ctx = voice.ctx || new (window.AudioContext || window.webkitAudioContext)(); voice.ctx.resume(); } catch (e) {}
+  try { voice.mic = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } }); bt.textContent = 'Mic on ✔'; }
+  catch (e) { voice.mic = null; bt.textContent = 'Mic blocked (you can still listen)'; }
+  applyMic();
+}
+document.getElementById('mic').onclick = voiceInit;
+const sig = (peer, k, d) => { if (room) room.emit('sig', { to: peer, k, d }).catch(() => {}); };
+function ensurePc(peer, initiator) {
+  let v = voice.pcs.get(peer); if (v) return v;
+  const pc = new RTCPeerConnection({ iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] });
+  v = { pc, pend: [], pan: null, an: null, talking: false }; voice.pcs.set(peer, v);
+  pc.onicecandidate = e => { if (e.candidate) sig(peer, 'c', JSON.stringify(e.candidate.toJSON())); };
+  pc.ontrack = e => attachVoice(v, e.streams[0] || new MediaStream([e.track]));
+  pc.onconnectionstatechange = () => { if (pc.connectionState === 'failed' || pc.connectionState === 'closed') dropVoice(peer); };
+  if (initiator) {
+    if (voice.mic) voice.mic.getTracks().forEach(t => pc.addTrack(t, voice.mic)); else pc.addTransceiver('audio', { direction: 'recvonly' });
+    pc.createOffer().then(o => pc.setLocalDescription(o)).then(() => sig(peer, 'o', pc.localDescription.sdp)).catch(() => {});
+  }
+  return v;
+}
+function dropVoice(peer) { const v = voice.pcs.get(peer); if (!v) return; try { v.pc.close(); } catch (e) {} voice.pcs.delete(peer); }
+const flushIce = v => v.pend.splice(0).forEach(c => v.pc.addIceCandidate(c).catch(() => {}));
+async function onSig(msg) {
+  const d = msg.data; if (!d || d.to !== net.myPeer || msg.isMe || typeof d.k !== 'string' || !voice.ctx) return;
+  let v = voice.pcs.get(msg.peer);
+  try {
+    if (d.k === 'o') {
+      v = v || ensurePc(msg.peer, false); const pc = v.pc;
+      await pc.setRemoteDescription({ type: 'offer', sdp: String(d.d) });
+      if (voice.mic) voice.mic.getTracks().forEach(t => pc.addTrack(t, voice.mic));
+      await pc.setLocalDescription(await pc.createAnswer()); sig(msg.peer, 'a', pc.localDescription.sdp); flushIce(v);
+    } else if (d.k === 'a' && v) { await v.pc.setRemoteDescription({ type: 'answer', sdp: String(d.d) }); flushIce(v); }
+    else if (d.k === 'c' && v) { const c = JSON.parse(d.d); if (v.pc.remoteDescription) await v.pc.addIceCandidate(c); else v.pend.push(c); }
+  } catch (e) {}
+}
+function attachVoice(v, stream) {
+  try {
+    const el = new Audio(); el.srcObject = stream; el.muted = true; if (el.play) el.play().catch(() => {});   // keeps the stream alive
+    const ctx = voice.ctx; if (!ctx) { el.muted = false; return; }
+    const src = ctx.createMediaStreamSource(stream), pan = ctx.createPanner(), an = ctx.createAnalyser();
+    pan.panningModel = 'HRTF'; pan.distanceModel = 'inverse'; pan.refDistance = 1.5; pan.rolloffFactor = 1.2; an.fftSize = 256;
+    src.connect(an); src.connect(pan); pan.connect(ctx.destination); v.pan = pan; v.an = an;
+  } catch (e) {}
+}
+function voiceTick() {                   // listener follows your head; each voice follows its avatar
+  const ctx = voice.ctx; if (!ctx || !voice.pcs.size) return; const L = ctx.listener;
+  camera.getWorldPosition(_a); camera.getWorldDirection(_b);
+  if (L.positionX) { L.positionX.value = _a.x; L.positionY.value = _a.y; L.positionZ.value = _a.z; L.forwardX.value = _b.x; L.forwardY.value = _b.y; L.forwardZ.value = _b.z; L.upX.value = 0; L.upY.value = 1; L.upZ.value = 0; }
+  else if (L.setPosition) { L.setPosition(_a.x, _a.y, _a.z); L.setOrientation(_b.x, _b.y, _b.z, 0, 1, 0); }
+  for (const [peer, v] of voice.pcs) {
+    const a = avatars.get(peer);
+    if (v.pan && a) { const p = a.head.position; if (v.pan.positionX) { v.pan.positionX.value = p.x; v.pan.positionY.value = p.y; v.pan.positionZ.value = p.z; } else v.pan.setPosition(p.x, p.y, p.z); }
+    if (v.an) { v.an.getByteTimeDomainData(voice.buf); let m = 0; for (let i = 0; i < voice.buf.length; i++) m = Math.max(m, Math.abs(voice.buf[i] - 128)); v.talking = m > 12; }
+  }
+}
+
+/* ---------- bots talk (browser speech synthesis; solo play) ---------- */
+let lastSay = 0;
+function say(text, pitch) {
+  try { if (!window.speechSynthesis || online || Date.now() - lastSay < 3500) return; lastSay = Date.now();
+    const u = new SpeechSynthesisUtterance(text); u.pitch = pitch || 1; u.rate = 1.1; u.volume = 0.8; speechSynthesis.speak(u); } catch (e) {}
+}
+
+/* ---------- main loop ---------- */
+buildWorld();
+for (let i = 0; i < CONFIG.bots; i++) { const b = makeBot(i); b.pos.set(Math.cos(i * 1.3) * 10, 0.5, Math.sin(i * 1.3) * 10); bots.push(b); }
+applyTuning();
+const clock = new THREE.Clock();
+
+function update(dt, t) {
+  const vr = renderer.xr.isPresenting;
+  if (vr) {
+    readInput(dt);
+    if (state === 'idle') { state = 'menu'; respawn(); menuDirty = true; }
+    updatePlayer(dt);
+  } else {                               // desktop preview: orbit camera over a calm arena
+    state = 'idle'; P.infected = false; rig.position.set(0, 0, 0);
+    camera.position.set(Math.cos(t * 0.15) * 24, 10, Math.sin(t * 0.15) * 24); camera.lookAt(0, 2, 0);
+    for (const b of bots) if (b.infected) { b.infected = false; colorize(b); }
+  }
+  netTick(dt); voiceTick();
+  if (vr && !online) stateStep(dt);
+  if (vr && state === 'end' && !P.awarded) { P.awarded = 1; award(); }
+  updateMenu(vr);
+  const botsMove = !vr || state === 'play' || state === 'menu';
+  for (const b of bots) {
+    b.off = online; if (online) { b.g.visible = false; continue; }
+    botStep(b, dt, t, botsMove, vr && (state === 'ready' || state === 'play'));
+  }
+  drawArms(vr);
+  updateUI(vr);
+}
+renderer.setAnimationLoop(() => {
+  const dt = Math.min(clock.getDelta(), 0.05);
+  update(dt, clock.elapsedTime);
+  renderer.render(scene, camera);
+});
+addEventListener('resize', () => { camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); renderer.setSize(innerWidth, innerHeight); });
+
+/* ---------- Enter VR button ---------- */
+const btn = document.getElementById('enter'), msg = document.getElementById('msg');
+let session = null;
+const setBtn = (t, on) => { btn.textContent = t; btn.disabled = !on; };
+const help = 'Push off the ground, trees and platforms with your hands to run and jump. Squeeze both grips for 1s to respawn.';
+if (navigator.xr) {
+  navigator.xr.isSessionSupported('immersive-vr').then(ok => {
+    if (ok) { setBtn('Enter VR', true); msg.textContent = help; }
+    else { setBtn('VR not available', false); msg.textContent = 'Open this page in a Quest / VR browser (HTTPS).'; }
+  }).catch(() => setBtn('VR not available', false));
+} else { setBtn('VR not available', false); msg.textContent = 'WebXR not supported here. Open in Meta Quest Browser or another WebXR browser.'; }
+
+document.getElementById('nm').value = SAVE.name;
+btn.onclick = async () => {
+  if (session) { session.end(); return; }
+  const nv = document.getElementById('nm').value.trim(); if (nv) { SAVE.name = nv.slice(0, 14); persist(); }
+  if (!voice.ctx) { try { voice.ctx = new (window.AudioContext || window.webkitAudioContext)(); } catch (e) {} } if (voice.ctx) voice.ctx.resume();
+  try {
+    session = await navigator.xr.requestSession('immersive-vr', { optionalFeatures: ['local-floor', 'bounded-floor'] });
+    session.addEventListener('end', () => { session = null; setBtn('Enter VR', true); });
+    await renderer.xr.setSession(session);
+    setBtn('Exit VR', true);
+  } catch (e) { msg.textContent = 'Could not start VR: ' + e.message; }
+};
+</script>
+</body>
+</html>
